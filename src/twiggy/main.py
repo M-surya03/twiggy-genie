@@ -2,11 +2,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 from starlette.routing import Mount
 
+from twiggy.db import get_db
 from twiggy.settings import settings
 from twiggy.mcp_server import MCPBearerMiddleware, create_mcp_app
 from twiggy.routes.auth_routes import router as auth_router
@@ -43,14 +46,22 @@ app = FastAPI(lifespan=lifespan)
 app.add_middleware(MCPBearerMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        origin.strip()
-        for origin in settings.cors_allowed_origins.split(",")
-        if origin.strip()
-    ],
+    allow_origins=settings.cors_origins_list,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Accept", "Authorization", "Content-Type", "Last-Event-ID"],
 )
+
+
+@app.get("/health", tags=["health"])
+def health(db: Session = Depends(get_db)) -> JSONResponse:
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "database": "unavailable"},
+        )
+    return JSONResponse(content={"status": "ok", "database": "ok"})
 
 
 @app.exception_handler(ServiceError)
@@ -70,3 +81,9 @@ app.include_router(voice_router)
 app.include_router(eval_router)
 mcp_mount = Mount(path="/mcp", app=create_mcp_app())
 app.router.routes.append(mcp_mount)
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("twiggy.main:app", host="0.0.0.0", port=settings.port)
