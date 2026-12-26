@@ -1,0 +1,124 @@
+import { useState } from "react";
+import { canPlaceOrder, formatEta, isPreviewExpired, itemName, money } from "./utils.js";
+
+export default function ReviewOrderSheet({
+  open,
+  cart,
+  address,
+  pendingConfirmation,
+  busy,
+  onClose,
+  onRefreshPreview,
+  onPlaceOrder,
+}) {
+  const [reconfirmChecked, setReconfirmChecked] = useState(false);
+
+  if (!open) {
+    return null;
+  }
+
+  const items = Array.isArray(cart?.items) ? cart.items : [];
+  const total = Number(pendingConfirmation?.total ?? cart?.total ?? 0);
+  const etaText = formatEta(pendingConfirmation?.eta_minutes);
+  const expired = isPreviewExpired(pendingConfirmation);
+  const needsReconfirm =
+    Boolean(pendingConfirmation?.requires_reconfirmation) || total > 2000;
+  const placeEnabled = !busy && canPlaceOrder(pendingConfirmation, reconfirmChecked);
+
+  return (
+    <div
+      className="sheet-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="review-sheet-title"
+    >
+      <div className="review-sheet">
+        <header className="sheet-header">
+          <h2 id="review-sheet-title">Review order</h2>
+          <button
+            type="button"
+            className="btn-link"
+            onClick={onClose}
+            aria-label="Close order review"
+          >
+            Close
+          </button>
+        </header>
+
+        <ul className="review-items">
+          {items.map((item, idx) => (
+            <li className="review-item" key={`${item.dish_id}-${idx}`}>
+              <span className="review-item-name">
+                {item.quantity} × {itemName(item)}
+              </span>
+              <span className="tabular">{money(item.line_total)}</span>
+            </li>
+          ))}
+        </ul>
+
+        <dl className="review-facts">
+          <div>
+            <dt>Total</dt>
+            <dd className="tabular">{money(total)}</dd>
+          </div>
+          {etaText && (
+            <div>
+              <dt>Estimated arrival</dt>
+              <dd className="tabular">{etaText}</dd>
+            </div>
+          )}
+          <div>
+            <dt>Delivery address</dt>
+            <dd>{address || "Add an address in Settings"}</dd>
+          </div>
+        </dl>
+
+        {expired && (
+          <div className="inline-notice notice-warning" role="alert">
+            <span>This preview has expired. Review again.</span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={busy}
+              onClick={onRefreshPreview}
+            >
+              Refresh preview
+            </button>
+          </div>
+        )}
+
+        {!expired && needsReconfirm && (
+          <label className="reconfirm-check">
+            <input
+              type="checkbox"
+              checked={reconfirmChecked}
+              onChange={(event) => setReconfirmChecked(event.target.checked)}
+            />
+            <span>
+              I confirm this order over ₹2,000 ({money(total)}).
+            </span>
+          </label>
+        )}
+
+        <footer className="sheet-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={!placeEnabled}
+            onClick={onPlaceOrder}
+          >
+            {busy ? "Placing order…" : "Place order"}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Edit
+          </button>
+        </footer>
+      </div>
+    </div>
+  );
+}

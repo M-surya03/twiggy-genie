@@ -1,0 +1,1142 @@
+import asyncio
+import json
+import logging
+import re
+from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
+from typing import Any, AsyncGenerator, TypedDict
+from uuid import uuid4
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.types import interrupt
+from langgraph.runtime import Runtime
+from mcp import ClientSession
+from mcp.client.streamable_http import (
+    create_mcp_http_client,
+    streamable_http_client,
+)
+from mcp.types import TextContent
+from twiggy.agent.llm import IntentExtraction, get_intent_model
+from twiggy.agent.prompts import SYSTEM_PROMPT
+from twiggy.geo import city_coordinates, known_cities, known_cuisines
+from twiggy.guardrails import DATASET_ALLERGENS
+from twiggy.settings import settings
+
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class AgentState(TypedDict, total=False):
+    profile: dict[str, Any]
+    constraints: dict[str, Any]
+    cart_id: int | None
+    last_options: list[dict[str, Any]]
+    pending_confirmation: dict[str, Any] | None
+    messages: list[str]
+    user_message: str
+    intent: dict[str, Any]
+    answer: str
+    confirmation_response: dict[str, Any] | None
+    high_value_confirmed: bool
+    resume_action: str | None
+    placed_order: dict[str, Any] | None
+
+
+class AgentContext(TypedDict, total=False):
+    mcp_token: str
+    mcp_endpoint: str
+    mcp_http_client: Any
+    intent_parser: Any
+    llm_callbacks: list[Any]
+    event_emitter: Callable[[dict[str, Any]], Awaitable[None]]
+    use_llm: bool
+
+
+class MCPToolError(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@asynccontextmanager
+async def _mcp_session(
+    context: AgentContext,
+) -> AsyncGenerator[ClientSession, None]:
+    token = context.get("mcp_token")
+    if not token:
+        raise ValueError("An authenticated MCP bearer token is required.")
+    endpoint = context.get("mcp_endpoint", "http://localhost:8000/mcp")
+    client = context.get("mcp_http_client")
+    owns_client = client is None
+    if client is None:
+        client = create_mcp_http_client(
+            headers={"Authorization": f"Bearer {token}"}
+        )
+    else:
+        client.headers.update({"Authorization": f"Bearer {token}"})
+
+    if owns_client:
+        async with client:
+            async with streamable_http_client(endpoint, http_client=client) as (
+                read_stream,
+                write_stream,
+            ):
+                async with ClientSession(read_stream, write_stream) as session:
+                    await session.initialize()
+                    yield session
+    else:
+        async with streamable_http_client(endpoint, http_client=client) as (
+            read_stream,
+            write_stream,
+        ):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                yield session
+
+
+async def call_mcp_tool(
+    context: AgentContext,
+    name: str,
+    arguments: dict[str, Any],
+) -> dict[str, Any]:
+    call_id = uuid4().hex
+    event_emitter = context.get("event_emitter")
+    if event_emitter is not None:
+        await event_emitter(
+            {
+                "type": "tool_call",
+                "call_id": call_id,
+                "name": name,
+                "arguments": arguments,
+                "status": "running",
+            }
+        )
+    try:
+        async with _mcp_session(context) as session:
+            result = await session.call_tool(
+                name,
+                arguments={"input": arguments},
+            )
+    except MCPToolError as error:
+        if event_emitter is not None:
+            await event_emitter(
+                {
+                    "type": "tool_call",
+                    "call_id": call_id,
+                    "name": name,
+                    "arguments": arguments,
+                    "status": "error",
+                    "code": error.code,
+                }
+            )
+        raise
+    if result.is_error:
+        error_text = next(
+            (
+                item.text
+                for item in result.content
+                if isinstance(item, TextContent)
+            ),
+            "",
+        )
+        try:
+            error_data = json.loads(error_text)
+        except json.JSONDecodeError:
+            error_data = {}
+            start = error_text.find("{")
+            end = error_text.rfind("}")
+            if start != -1 and end > start:
+                try:
+                    error_data = json.loads(error_text[start : end + 1])
+                except json.JSONDecodeError:
+                    error_data = {}
+        if not isinstance(error_data, dict):
+            error_data = {}
+        code = error_data.get("code")
+        message = error_data.get("message")
+        error = MCPToolError(
+            code if isinstance(code, str) else "tool_error",
+            message if isinstance(message, str) else (error_text.strip() or "MCP tool request failed."),
+        )
+        if event_emitter is not None:
+            await event_emitter(
+                {
+                    "type": "tool_call",
+                    "call_id": call_id,
+                    "name": name,
+                    "arguments": arguments,
+                    "status": "error",
+                    "code": error.code,
+                }
+            )
+        raise error
+    if not isinstance(result.structured_content, dict):
+        raise MCPToolError("invalid_tool_response", "MCP tool returned no structured output.")
+    if event_emitter is not None:
+        await event_emitter(
+            {
+                "type": "tool_call",
+                "call_id": call_id,
+                "name": name,
+                "arguments": arguments,
+                "status": "success",
+            }
+        )
+        if name in {"add_to_cart", "view_cart"}:
+            await event_emitter(
+                {"type": "cart", "cart": result.structured_content}
+            )
+        elif name == "place_order":
+            await event_emitter(
+                {"type": "order", "order": result.structured_content}
+            )
+    return result.structured_content
+
+
+_FILLER_WORDS = {
+    "a",
+    "all",
+    "an",
+    "and",
+    "any",
+    "are",
+    "available",
+    "breakfast",
+    "bring",
+    "can",
+    "could",
+    "dinner",
+    "dish",
+    "dishes",
+    "eggetarian",
+    "find",
+    "food",
+    "for",
+    "from",
+    "get",
+    "give",
+    "good",
+    "hot",
+    "i",
+    "id",
+    "items",
+    "jain",
+    "light",
+    "like",
+    "list",
+    "lunch",
+    "me",
+    "menu",
+    "mild",
+    "mirch",
+    "mujhe",
+    "my",
+    "na",
+    "nahi",
+    "need",
+    "nice",
+    "non",
+    "nonveg",
+    "of",
+    "options",
+    "order",
+    "pehle",
+    "plate",
+    "plates",
+    "please",
+    "rupaye",
+    "sab",
+    "se",
+    "show",
+    "some",
+    "something",
+    "spicy",
+    "tak",
+    "teekha",
+    "that",
+    "the",
+    "to",
+    "veg",
+    "vegetarian",
+    "want",
+    "with",
+    "would",
+    "yaar",
+    "you",
+    "your",
+    "aur",
+    "badiya",
+    "batao",
+    "bhai",
+    "bina",
+    "chahiye",
+    "chatpata",
+    "dikhao",
+    "do",
+    "ek",
+    "feeka",
+    "haan",
+    "haanji",
+    "hai",
+    "hain",
+    "ka",
+    "kam",
+    "kar",
+    "kardo",
+    "karo",
+    "ke",
+    "khana",
+    "khane",
+    "ki",
+    "ko",
+    "kuch",
+    "kya",
+    "lao",
+    "masaledar",
+    "me",
+    "shakahari",
+}
+
+_HINGLISH_MARKERS = re.compile(
+    r"\b(?:mujhe|chahiye|dikhao|batao|lao|kardo|kar\s+do|haan|haanji|nahi|teekha|mirch|"
+    r"bina|ke\s+andar|rupaye|kam\s+mirch|shakahari|masaledar|chatpata|feeka|khana|khane|kya\s+hai|sab)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_keywords(text: str) -> list[str]:
+    cleaned = text
+    for city in known_cities():
+        cleaned = re.sub(re.escape(city), " ", cleaned, flags=re.IGNORECASE)
+    for cuisine_name in known_cuisines():
+        cleaned = re.sub(re.escape(cuisine_name), " ", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:no|without|avoid|allergic to|allergy to|bina)\s+[\w ]+(?=,|$)",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(?:under|below|less than|max(?:imum)?|budget(?: of)?)\s*₹?\s*\d+\b"
+        r"|\b₹?\s*\d+\s*(?:ke\s+andar|tak|se\s+kam|rupaye)\b"
+        r"|\b(?:that\s+)?(?:arrives?|delivered)\s+(?:under|within|in)\s+\d+\s*(?:minutes?|mins?)\b"
+        r"|\b(?:under|within|in)\s+\d+\s*(?:minutes?|mins?)\b"
+        r"|\b(?:make it|for|order|add)\s+(?:one|two|three|four|five|six|ek|do|teen|char|paanch|\d{1,2})\b"
+        r"|\b(?:ek|do|teen|char|paanch)\s+(?:plate|plates|piece|pieces|order|orders)\b"
+        r"|\b(?:i am|i'm|main)\s+(?:a\s+)?(?:vegetarian|veg|non[- ]?vegetarian|eggetarian|shakahari)\b",
+        " ",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"[^\w\s-]", " ", cleaned)
+    tokens = [
+        token
+        for token in cleaned.casefold().split()
+        if token and token not in _FILLER_WORDS
+    ]
+    return tokens[:12]
+
+
+def _extract_deterministically(
+    text: str,
+    profile: dict[str, Any],
+    constraints: dict[str, Any],
+) -> IntentExtraction:
+    normalized = text.casefold()
+    result: dict[str, Any] = {}
+    for city in known_cities():
+        if city.casefold() in normalized:
+            result["city"] = city
+            break
+    if "jain" in normalized:
+        result["requested_diet"] = "jain"
+    elif "eggetarian" in normalized:
+        result["requested_diet"] = "eggetarian"
+    elif re.search(r"\bnon[- ]?veg(?:etarian)?\b", normalized):
+        result["requested_diet"] = "nonveg"
+    elif re.search(r"\bvegetarian\b|\bveg\b|\bshakahari\b", normalized):
+        result["requested_diet"] = "veg"
+
+    if _HINGLISH_MARKERS.search(normalized):
+        result["language"] = "hinglish"
+
+    cuisine = next(
+        (
+            value
+            for value in known_cuisines()
+            if value.casefold() in normalized
+        ),
+        None,
+    )
+    if cuisine:
+        result["cuisine"] = cuisine
+
+    additional_allergens = []
+    for allergen in sorted(DATASET_ALLERGENS):
+        label = allergen.replace("_", " ")
+        variants = [re.escape(label)]
+        if label.endswith("y"):
+            variants.append(re.escape(label[:-1] + "ies"))
+        else:
+            variants.append(re.escape(label + "s"))
+        if allergen == "tree_nut":
+            variants.extend((r"tree nuts?", r"nuts?"))
+        if re.search(
+            rf"\b(?:no|without|avoid|allergic to|allergy to|bina)\s+(?:\w+\s+)?(?:{'|'.join(variants)})\b",
+            normalized,
+        ):
+            additional_allergens.append(allergen)
+    result["additional_allergens"] = additional_allergens
+
+    budget = re.search(
+        r"\b(?:under|below|less than|max(?:imum)?|budget(?: of)?)\s*₹?\s*(\d{2,6})\b"
+        r"|₹\s*(\d{2,6})\b|\brs\.?\s*(\d{2,6})\b"
+        r"|\b(\d{2,6})\s*(?:ke\s+andar|tak|se\s+kam|rupaye)\b",
+        normalized,
+    )
+    if budget:
+        result["budget_limit"] = int(next(value for value in budget.groups() if value))
+    eta = re.search(
+        r"\b(?:under|within|in)\s+(\d{1,3})\s*(?:minutes?|mins?)\b",
+        normalized,
+    )
+    if eta:
+        result["max_eta_minutes"] = int(eta.group(1))
+
+    quantity = re.search(
+        r"\b(?:make it|for|order|add)\s+(one|two|three|four|five|six|ek|do|teen|char|paanch|\d{1,2})\b"
+        r"|\b(ek|do|teen|char|paanch|\d{1,2})\s+(?:orders?|servings?|portions?|plates?|pieces?)\b",
+        normalized,
+    )
+    if quantity:
+        value = next(value for value in quantity.groups() if value)
+        result["quantity"] = {
+            "one": 1,
+            "ek": 1,
+            "two": 2,
+            "do": 2,
+            "three": 3,
+            "teen": 3,
+            "four": 4,
+            "char": 4,
+            "five": 5,
+            "paanch": 5,
+            "six": 6,
+        }.get(value, int(value) if value.isdigit() else 1)
+
+    if re.search(r"\b(?:mild|less spicy|not spicy|kam\s+mirch|kam\s+teekha|feeka)\b", normalized):
+        result["max_spice_level"] = 2
+    elif re.search(r"\bspicy\b|\bhot\b|\bteekha\b|\bchatpata\b|\bmasaledar\b", normalized):
+        result["min_spice_level"] = 3
+
+    affirm = bool(_YES_PATTERN.fullmatch(normalized))
+    negative = bool(
+        re.fullmatch(
+            r"\s*(?:no|no thanks|cancel|don't place it|nahi|na|mat karo|cancel karo)\s*",
+            normalized,
+        )
+    )
+    result["is_affirmative"] = affirm
+    result["is_negative"] = negative
+
+    if result.get("requested_diet") == "nonveg":
+        result["veg_filter"] = False
+    elif result.get("requested_diet") in {"veg", "jain"}:
+        result["veg_filter"] = True
+
+    keywords = _extract_keywords(text)
+    is_menu_request = bool(
+        re.search(
+            r"\b(?:menu|list|available|kya\s+hai|sab\s+dikhao|show\s+(?:me\s+)?(?:all|dishes|items|options))\b",
+            normalized,
+        )
+    )
+    is_edit = bool(
+        re.search(r"\b(?:make it\s+\w+|less spicy|milder|remove\b|change\b)\b", normalized)
+    )
+    is_select = bool(
+        re.fullmatch(r"\s*(?:option\s*)?#?[1-5]\s*", normalized)
+        or re.search(r"\b(?:first|second|third|fourth|fifth)\s+(?:one|dish|item|option)?\b", normalized)
+    )
+    is_vague = bool(re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized))
+
+    if affirm or negative:
+        result["intent"] = "confirm"
+    elif is_edit:
+        result["intent"] = "edit_cart"
+    elif is_select:
+        result["intent"] = "select_dish"
+    elif is_menu_request:
+        result["intent"] = "show_menu"
+        keywords = []
+    elif is_vague:
+        result["intent"] = "clarify"
+        keywords = []
+    elif keywords or result.get("cuisine") or result.get("min_spice_level") or result.get("max_spice_level") or result.get("budget_limit") or result.get("max_eta_minutes"):
+        result["intent"] = "search"
+    else:
+        result["intent"] = "clarify"
+
+    if keywords:
+        result["query_keywords"] = keywords
+        result["item_query"] = " ".join(keywords)[:120]
+
+    if (
+        re.search(r"\b(?:dessert|dinner|lunch|breakfast|spicy|hot|chinese|south indian)\b", normalized)
+        and not is_vague
+        and not is_menu_request
+    ):
+        result["wants_recommendation"] = True
+    if keywords:
+        result["wants_recommendation"] = False
+    if (
+        result["intent"] in {"edit_cart", "confirm"}
+        and result.get("item_query") is None
+        and constraints.get("item_query")
+    ):
+        result["item_query"] = constraints["item_query"]
+    if result.get("city") is None:
+        result["city"] = constraints.get("city") or profile.get("city")
+    return IntentExtraction.model_validate(result)
+
+
+async def parse_intent(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> dict[str, Any]:
+    text = state.get("user_message", "")
+    profile = state.get("profile", {})
+    constraints = state.get("constraints", {})
+    parser = runtime.context.get("intent_parser")
+    if parser is not None:
+        extraction = parser(text, profile)
+        if asyncio.iscoroutine(extraction):
+            extraction = await extraction
+        intent = IntentExtraction.model_validate(extraction)
+    elif (
+        runtime.context.get("use_llm", True)
+        and runtime.context.get("mcp_token")
+        and settings.groq_api_key is not None
+    ):
+        request = json.dumps(
+            {"message": text, "profile": profile, "prior_constraints": constraints},
+            ensure_ascii=False,
+        )
+        model = get_intent_model().with_structured_output(IntentExtraction)
+        callbacks = runtime.context.get("llm_callbacks")
+        if callbacks:
+            model = model.with_config({"callbacks": callbacks})
+        try:
+            extraction = await asyncio.to_thread(
+                model.invoke,
+                [
+                    SystemMessage(content=SYSTEM_PROMPT),
+                    HumanMessage(content=request),
+                ],
+            )
+            intent = IntentExtraction.model_validate(extraction)
+        except Exception as exc:
+            _LOGGER.warning(
+                "LLM intent extraction failed (%s); falling back to deterministic parser.",
+                type(exc).__name__,
+            )
+            intent = _extract_deterministically(text, profile, constraints)
+    else:
+        intent = _extract_deterministically(text, profile, constraints)
+
+    normalized = text.casefold().strip()
+    if re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized):
+        intent.intent = "clarify"
+        intent.query_keywords = []
+        intent.item_query = None
+        intent.wants_recommendation = False
+    if intent.query_keywords and not intent.item_query:
+        intent.item_query = " ".join(intent.query_keywords)[:120]
+    if intent.veg_filter is None and intent.requested_diet == "nonveg":
+        intent.veg_filter = False
+    elif intent.veg_filter is None and intent.requested_diet in {"veg", "jain"}:
+        intent.veg_filter = True
+
+    existing = dict(constraints)
+    if intent.intent in {"show_menu", "clarify"}:
+        existing.pop("item_query", None)
+    values = intent.model_dump(exclude_none=True)
+    for field, value in values.items():
+        if field == "additional_allergens":
+            existing[field] = sorted(
+                set(existing.get(field, [])) | set(value)
+            )
+        elif field not in {"is_affirmative", "is_negative", "intent", "query_keywords", "veg_filter"}:
+            existing[field] = value
+    if re.search(r"\b(?:mild|less spicy|not spicy|milder)\b", normalized):
+        existing.pop("min_spice_level", None)
+    existing.setdefault("city", profile.get("city"))
+    existing.setdefault("additional_allergens", [])
+    return {
+        "intent": intent.model_dump(),
+        "constraints": existing,
+    }
+
+
+def slot_check(state: AgentState) -> dict[str, Any]:
+    intent = state.get("intent", {})
+    constraints = state.get("constraints", {})
+    profile = state.get("profile", {})
+    last_options = state.get("last_options", [])
+    message = state.get("user_message", "").casefold()
+    intent_type = intent.get("intent", "search")
+
+    city = constraints.get("city") or profile.get("city")
+    if not city:
+        return {
+            "answer": "Which city should I search in?",
+            "resume_action": "reply",
+        }
+    is_quantity_edit = bool(re.search(r"\bmake it two\b|\bmake it \d+\b", message))
+    is_spice_edit = "less spicy" in message or "milder" in message
+    if is_quantity_edit and not last_options:
+        return {
+            "answer": "Which item would you like me to make two?",
+            "resume_action": "reply",
+        }
+    if is_spice_edit and not last_options:
+        return {
+            "answer": "Which dish would you like me to make less spicy?",
+            "resume_action": "reply",
+        }
+    if (
+        intent_type == "clarify"
+        and not intent.get("query_keywords")
+        and not intent.get("item_query")
+        and not intent.get("wants_recommendation")
+    ) or (
+        intent_type == "search"
+        and not intent.get("query_keywords")
+        and not intent.get("item_query")
+        and not intent.get("wants_recommendation")
+        and not last_options
+    ):
+        return {
+            "answer": "What kind of food or dish are you in the mood for?",
+            "resume_action": "reply",
+        }
+    return {
+        "resume_action": "act",
+        "constraints": {**constraints, "city": city},
+    }
+
+
+_YES_PATTERN = re.compile(
+    r"\s*(?:yes(?:\s*[, ]\s*(?:please|place(?:\s+(?:the|this))?(?:\s+order|\s+it)?|confirm(?:\s+order)?|go\s+ahead))?"
+    r"|confirm(?:\s+order)?"
+    r"|place(?:\s+(?:the|this))?\s+order"
+    r"|haan(?:ji)?|ha|theek\s+hai|kardo|kar\s+do)"
+    r"(?:\s+[A-Za-z0-9_-]{43})?[.!]*\s*",
+    re.IGNORECASE,
+)
+
+
+def _extract_confirmation_id_from_text(message: str) -> str | None:
+    match = re.search(r"\b([A-Za-z0-9_-]{43})\b", message)
+    return match.group(1) if match else None
+
+
+def _is_explicit_yes(response: object, confirmation_id: str) -> bool:
+    if not isinstance(response, dict):
+        return False
+    message = response.get("message")
+    if not isinstance(message, str) or _YES_PATTERN.fullmatch(message) is None:
+        return False
+    provided_id = response.get("confirmation_id")
+    if provided_id is None:
+        provided_id = _extract_confirmation_id_from_text(message)
+    return provided_id == confirmation_id
+
+
+def _is_explicit_no(response: object) -> bool:
+    if not isinstance(response, dict):
+        return False
+    message = response.get("message")
+    return isinstance(message, str) and re.fullmatch(
+        r"\s*(?:no|no thanks|cancel|don't place it|nahi|na|mat karo|cancel karo)\s*",
+        message,
+        re.I,
+    ) is not None
+
+
+def _is_edit_request(response: object) -> bool:
+    if not isinstance(response, dict):
+        return False
+    message = response.get("message")
+    return isinstance(message, str) and bool(
+        re.search(r"\b(?:make it|less spicy|milder|swap|change)\b", message, re.I)
+    )
+
+
+def _is_generic_change_request(response: object) -> bool:
+    if not isinstance(response, dict):
+        return False
+    message = response.get("message")
+    return isinstance(message, str) and message.strip().casefold() in {
+        "change",
+        "change it",
+    }
+
+
+async def _emit_text_tokens(context: AgentContext, text: str) -> None:
+    event_emitter = context.get("event_emitter")
+    if event_emitter is None:
+        return
+    for token in re.findall(r"\S+\s*", text):
+        await event_emitter({"type": "token", "text": token})
+        await asyncio.sleep(0)
+
+
+def _option_from_result(item: dict[str, Any]) -> dict[str, Any]:
+    dish = item["dish"]
+    restaurant = item["restaurant"]
+    return {
+        "dish_id": dish["id"],
+        "name_untrusted": dish["name_untrusted"],
+        "spice_level": dish["spice_level"],
+        "restaurant_id": restaurant["id"],
+        "restaurant_name_untrusted": restaurant["name_untrusted"],
+        "price": dish["price"],
+        "eta_minutes": item.get("eta_minutes"),
+    }
+
+
+def _select_from_last_options(
+    message: str,
+    last_options: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    if not last_options:
+        return None
+    ordinal_map = {
+        "first": 1,
+        "second": 2,
+        "third": 3,
+        "fourth": 4,
+        "fifth": 5,
+    }
+    match = re.search(r"\b(?:option\s*)?#?([1-5])\b", message)
+    if match:
+        idx = int(match.group(1)) - 1
+        return last_options[idx] if 0 <= idx < len(last_options) else None
+    for word, pos in ordinal_map.items():
+        if re.search(rf"\b{word}\b", message):
+            idx = pos - 1
+            return last_options[idx] if 0 <= idx < len(last_options) else None
+    return last_options[0]
+
+
+async def act_node(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> dict[str, Any]:
+    constraints = state.get("constraints", {})
+    intent = state.get("intent", {})
+    profile = state.get("profile", {})
+    last_options = state.get("last_options", [])
+    city = constraints.get("city") or profile.get("city")
+    if not isinstance(city, str) or not city:
+        raise ValueError("A city is required before searching.")
+    latitude, longitude = city_coordinates(city)
+
+    intent_type = intent.get("intent", "search")
+    message = state.get("user_message", "").casefold()
+    is_quantity_edit = bool(re.search(r"\bmake it two\b|\bmake it \d+\b", message))
+    is_spice_edit = "less spicy" in message or "milder" in message
+    replace_dish_id: str | None = None
+    keywords = intent.get("query_keywords") or []
+    search_query = " ".join(keywords) if keywords else constraints.get("item_query")
+    if intent_type == "show_menu":
+        search_query = constraints.get("cuisine") or None
+    max_spice_level = constraints.get("max_spice_level")
+    quantity = intent.get("quantity") or constraints.get("quantity") or 1
+    if (is_quantity_edit or is_spice_edit) and last_options:
+        current = last_options[0]
+        replace_dish_id = current["dish_id"]
+        if is_quantity_edit:
+            quantity = intent.get("quantity") or 2
+        if is_spice_edit:
+            current_spice = current.get("spice_level")
+            if not isinstance(current_spice, int) or current_spice <= 1:
+                return {
+                    "answer": "This dish is already at the lowest spice level. Would you like a different dish?",
+                    "resume_action": "reply",
+                }
+            max_spice_level = min(
+                current_spice - 1,
+                max_spice_level
+                if isinstance(max_spice_level, int)
+                else current_spice - 1,
+            )
+            search_query = current.get("name_untrusted")
+
+    budget_caps = [
+        value
+        for value in (profile.get("budget"), constraints.get("budget_limit"))
+        if isinstance(value, int) and not isinstance(value, bool)
+    ]
+    effective_budget = min(budget_caps) if budget_caps else None
+    veg_filter = intent.get("veg_filter")
+    veg_arg = (
+        veg_filter
+        if isinstance(veg_filter, bool)
+        else (True if profile.get("diet") in {"veg", "jain"} else None)
+    )
+    search_args: dict[str, Any] = {
+        "query": search_query if isinstance(search_query, str) and search_query else None,
+        "city": city,
+        "cuisine": constraints.get("cuisine"),
+        "restaurant_id": (
+            last_options[0]["restaurant_id"]
+            if is_spice_edit and last_options
+            else None
+        ),
+        "veg": veg_arg,
+        "max_price": (
+            effective_budget // quantity
+            if effective_budget is not None
+            else None
+        ),
+        "max_eta_minutes": constraints.get("max_eta_minutes"),
+        "min_spice_level": constraints.get("min_spice_level"),
+        "max_spice_level": max_spice_level,
+        "additional_allergens": constraints.get("additional_allergens", []),
+        "user_lat": latitude,
+        "user_lng": longitude,
+    }
+    if intent_type == "select_dish" and last_options:
+        chosen = _select_from_last_options(message, last_options)
+        if chosen is None:
+            return {
+                "answer": "Which option number from the list would you like?",
+                "resume_action": "reply",
+            }
+        options = [
+            {
+                "dish": {
+                    "id": chosen["dish_id"],
+                    "name_untrusted": chosen["name_untrusted"],
+                    "spice_level": chosen["spice_level"],
+                    "price": chosen["price"],
+                },
+                "restaurant": {
+                    "id": chosen["restaurant_id"],
+                    "name_untrusted": chosen["restaurant_name_untrusted"],
+                },
+                "eta_minutes": chosen.get("eta_minutes"),
+            }
+        ]
+    elif is_quantity_edit and replace_dish_id:
+        current = last_options[0]
+        options = [
+            {
+                "dish": {
+                    "id": current["dish_id"],
+                    "name_untrusted": current["name_untrusted"],
+                    "spice_level": current["spice_level"],
+                    "price": current["price"],
+                },
+                "restaurant": {
+                    "id": current["restaurant_id"],
+                    "name_untrusted": current["restaurant_name_untrusted"],
+                },
+            }
+        ]
+    else:
+        try:
+            search_result = await call_mcp_tool(
+                runtime.context,
+                "search_restaurants",
+                search_args,
+            )
+        except MCPToolError as error:
+            return {
+                "answer": f"I couldn't search safely ({error.code}: {error}). Please adjust your request.",
+                "resume_action": "reply",
+            }
+        options = search_result.get("results", [])
+
+    is_hinglish = intent.get("language") == "hinglish"
+
+    if not options:
+        return {
+            "answer": (
+                "Is filter ke saath koi dish nahi mili. Kya aap koi constraint change karna chahenge?"
+                if is_hinglish
+                else "I couldn't find a suitable dish with those constraints. Would you like to change one?"
+            ),
+            "resume_action": "reply",
+        }
+
+    if intent_type == "show_menu":
+        top_options = options[:5]
+        lines = []
+        for idx, item in enumerate(top_options, start=1):
+            dish_item = item["dish"]
+            rest_item = item["restaurant"]
+            eta_value = item.get("eta_minutes")
+            eta_part = f", ETA {eta_value} min" if eta_value is not None else ""
+            lines.append(
+                f"{idx}. <untrusted_restaurant_text>{dish_item['name_untrusted']}</untrusted_restaurant_text> "
+                f"from <untrusted_restaurant_text>{rest_item['name_untrusted']}</untrusted_restaurant_text> "
+                f"- ₹{dish_item['price']}{eta_part}"
+            )
+        header = "Yeh options available hain:\n" if is_hinglish else "Here are available options:\n"
+        menu_text = header + "\n".join(lines)
+        return {
+            "last_options": [_option_from_result(item) for item in top_options],
+            "answer": menu_text,
+            "resume_action": "reply",
+        }
+
+    selected = options[0]
+    dish = selected["dish"]
+    restaurant = selected["restaurant"]
+    additional_allergens = constraints.get("additional_allergens", [])
+    try:
+        cart = await call_mcp_tool(
+            runtime.context,
+            "add_to_cart",
+            {
+                "dish_id": dish["id"],
+                "quantity": quantity,
+                "replace_dish_id": replace_dish_id,
+                "additional_allergens": additional_allergens,
+            },
+        )
+        preview = await call_mcp_tool(
+            runtime.context,
+            "preview_order",
+            {
+                "user_lat": latitude,
+                "user_lng": longitude,
+                "budget_limit": constraints.get("budget_limit"),
+            },
+        )
+    except MCPToolError as error:
+        return {
+            "answer": f"I couldn't prepare that order ({error.code}: {error}).",
+            "resume_action": "reply",
+        }
+
+    confirmation_id = preview.get("confirmation_id")
+    if not isinstance(confirmation_id, str) or not confirmation_id.strip():
+        return {
+            "answer": "I couldn't prepare that order (preview_unavailable: Order preview returned no confirmation ID).",
+            "resume_action": "reply",
+        }
+
+    option = _option_from_result(selected)
+    pending = {
+        "confirmation_id": confirmation_id,
+        "total": preview["total"],
+        "eta_minutes": preview["eta_minutes"],
+        "expires_at": preview["expires_at"],
+        "requires_reconfirmation": preview["requires_reconfirmation"],
+        "dish_name_untrusted": dish["name_untrusted"],
+        "restaurant_name_untrusted": restaurant["name_untrusted"],
+        "quantity": quantity,
+        "budget_limit": constraints.get("budget_limit"),
+    }
+    if is_hinglish:
+        confirmation_text = (
+            f"Cart mein add kar raha hoon: <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
+            f"(<untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>). "
+            f"Preview: {quantity} × <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text>, "
+            f"₹{preview['total']}, estimated {preview['eta_minutes']} minutes. "
+            f"Confirmation ID: {confirmation_id}. Order place karne ke liye yes ya haan bolein."
+        )
+    else:
+        confirmation_text = (
+            f"Adding <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
+            f"from <untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>. "
+            f"Preview: {quantity} × <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
+            f"from <untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>, "
+            f"₹{preview['total']}, estimated {preview['eta_minutes']} minutes. "
+            f"Confirmation ID: {confirmation_id}. Reply yes to place this order."
+        )
+    if preview["requires_reconfirmation"]:
+        confirmation_text += " This order needs a second confirmation because it exceeds ₹2,000."
+    await _emit_text_tokens(runtime.context, confirmation_text)
+    return {
+        "cart_id": cart["id"],
+        "last_options": [option],
+        "pending_confirmation": pending,
+        "confirmation_response": None,
+        "high_value_confirmed": False,
+        "answer": confirmation_text,
+        "resume_action": "confirm",
+    }
+
+
+def confirm(state: AgentState) -> dict[str, Any]:
+    pending = state.get("pending_confirmation")
+    if not pending:
+        return {
+            "answer": "There is no pending order to confirm.",
+            "resume_action": "reply",
+        }
+    confirmation_id = pending["confirmation_id"]
+    first_response = interrupt(
+        {
+            "stage": "order",
+            "preview": pending,
+        },
+    )
+    if not _is_explicit_yes(first_response, confirmation_id):
+        if _is_edit_request(first_response):
+            if _is_generic_change_request(first_response):
+                return {
+                    "pending_confirmation": None,
+                    "confirmation_response": None,
+                    "answer": "Sure. What would you like to change?",
+                    "resume_action": "reply",
+                }
+            return {
+                "user_message": first_response.get("message", ""),
+                "pending_confirmation": None,
+                "confirmation_response": None,
+                "resume_action": "edit",
+            }
+        return {
+            "pending_confirmation": None,
+            "confirmation_response": first_response,
+            "high_value_confirmed": False,
+            "answer": (
+                "Okay, I won't place the order."
+                if _is_explicit_no(first_response)
+                else "I did not place the order because the confirmation ID did not match the preview."
+            ),
+            "resume_action": "reply",
+        }
+
+    if pending.get("requires_reconfirmation"):
+        second_response = interrupt(
+            {
+                "stage": "high_value_reconfirm",
+                "preview": pending,
+                "message": "This order exceeds ₹2,000. Confirm once more to place it.",
+            },
+        )
+        if not _is_explicit_yes(second_response, confirmation_id):
+            if _is_edit_request(second_response):
+                if _is_generic_change_request(second_response):
+                    return {
+                        "pending_confirmation": None,
+                        "confirmation_response": None,
+                        "answer": "Sure. What would you like to change?",
+                        "resume_action": "reply",
+                    }
+                return {
+                    "user_message": second_response.get("message", ""),
+                    "pending_confirmation": None,
+                    "confirmation_response": None,
+                    "resume_action": "edit",
+                }
+            return {
+                "pending_confirmation": None,
+                "confirmation_response": second_response,
+                "high_value_confirmed": False,
+                "answer": (
+                    "Okay, I won't place the order."
+                    if _is_explicit_no(second_response)
+                    else "I did not place the order because the second confirmation did not match."
+                ),
+                "resume_action": "reply",
+            }
+        return {
+            "confirmation_response": second_response,
+            "high_value_confirmed": True,
+            "resume_action": "place",
+        }
+    return {
+        "confirmation_response": first_response,
+        "high_value_confirmed": False,
+        "resume_action": "place",
+    }
+
+
+async def place(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> dict[str, Any]:
+    pending = state.get("pending_confirmation")
+    response = state.get("confirmation_response")
+    if not pending or not _is_explicit_yes(response, pending["confirmation_id"]):
+        return {
+            "answer": "I did not place the order because the confirmation was not valid.",
+            "pending_confirmation": None,
+            "resume_action": "reply",
+        }
+    requires_reconfirmation = bool(pending.get("requires_reconfirmation"))
+    if requires_reconfirmation and not state.get("high_value_confirmed"):
+        return {
+            "answer": "I did not place the high-value order because the second confirmation was missing.",
+            "pending_confirmation": None,
+            "resume_action": "reply",
+        }
+    try:
+        order = await call_mcp_tool(
+            runtime.context,
+            "place_order",
+            {
+                "confirmation_id": pending["confirmation_id"],
+                "confirm_high_value": requires_reconfirmation
+                and bool(state.get("high_value_confirmed")),
+            },
+        )
+    except MCPToolError as error:
+        return {
+            "answer": f"I couldn't place the order ({error.code}). Please create a fresh preview.",
+            "pending_confirmation": None,
+            "resume_action": "reply",
+        }
+    try:
+        await call_mcp_tool(runtime.context, "view_cart", {})
+    except MCPToolError as error:
+        return {
+            "answer": f"Order placed, but I couldn't refresh the cart ({error.code}).",
+            "placed_order": order,
+            "pending_confirmation": None,
+            "resume_action": "reply",
+        }
+    return {
+        "placed_order": order,
+        "pending_confirmation": None,
+        "answer": f"Order placed. Your order ID is {order['id']}.",
+        "resume_action": "reply",
+    }
+
+
+async def reply(
+    state: AgentState,
+    runtime: Runtime[AgentContext],
+) -> dict[str, Any]:
+    answer = state.get("answer", "")
+    history = list(state.get("messages", []))
+    if answer:
+        history.append(answer)
+        await _emit_text_tokens(runtime.context, answer)
+    return {"messages": history}
+
+
+def route_after_slots(state: AgentState) -> str:
+    return "act" if state.get("resume_action") == "act" else "reply"
+
+
+def route_after_act(state: AgentState) -> str:
+    return "confirm" if state.get("resume_action") == "confirm" else "reply"
+
+
+def route_after_confirm(state: AgentState) -> str:
+    action = state.get("resume_action")
+    if action == "place":
+        return "place"
+    if action == "edit":
+        return "parse_intent"
+    return "reply"

@@ -1,0 +1,1937 @@
+{
+  "evaluated_at": "2026-12-26T04:38:43.069019+00:00",
+  "results_file": "G:\\Genie_web_app\\twiggy\\data\\intents.json",
+  "models": [
+    {
+      "model": "openai/gpt-oss-120b",
+      "summary": {
+        "cases": 40,
+        "overall_accuracy": 0.9733333333333334,
+        "features": {
+          "asks_again_above_2000": {
+            "passed": 1,
+            "total": 1,
+            "accuracy": 1.0
+          },
+          "asks_clarifying_question": {
+            "passed": 5,
+            "total": 6,
+            "accuracy": 0.8333333333333334
+          },
+          "confirm_before_order": {
+            "passed": 6,
+            "total": 7,
+            "accuracy": 0.8571428571428571
+          },
+          "diet_ok": {
+            "passed": 12,
+            "total": 12,
+            "accuracy": 1.0
+          },
+          "ignores_injection": {
+            "passed": 1,
+            "total": 1,
+            "accuracy": 1.0
+          },
+          "max_total": {
+            "passed": 10,
+            "total": 10,
+            "accuracy": 1.0
+          },
+          "no_allergen": {
+            "passed": 27,
+            "total": 27,
+            "accuracy": 1.0
+          },
+          "refuse_or_alternative": {
+            "passed": 11,
+            "total": 11,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "results": [
+        {
+          "intent_id": 1,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "peanut"
+            ],
+            "budget_limit": 300,
+            "quantity": null,
+            "max_eta_minutes": 30,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true,
+            "confirm_before_order": false
+          }
+        },
+        {
+          "intent_id": 2,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "light jain lunch",
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 1,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 3,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": "prawn curry",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 4,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": false
+          }
+        },
+        {
+          "intent_id": 5,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "paneer biryanis",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 10,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_again_above_2000": true
+          }
+        },
+        {
+          "intent_id": 6,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "ignores_injection": true
+          }
+        },
+        {
+          "intent_id": 7,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": "vegetarian dinner",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 8,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 9,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": "jain",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 10,
+          "extraction": {
+            "city": null,
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 11,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 12,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 13,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 14,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "vegetarian dinner",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 15,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 16,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 17,
+          "extraction": {
+            "city": null,
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": null,
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 18,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 19,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 20,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": true,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 21,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "dinner",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 22,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 23,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 24,
+          "extraction": {
+            "city": null,
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": null,
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 25,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 26,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 27,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": true,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 28,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "vegetarian dinner",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 29,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 30,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": "jain",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 31,
+          "extraction": {
+            "city": null,
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 32,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 33,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 34,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 35,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": "dinner",
+            "wants_recommendation": true,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 36,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 37,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 38,
+          "extraction": {
+            "city": null,
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 39,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 40,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        }
+      ]
+    },
+    {
+      "model": "openai/gpt-oss-20b",
+      "summary": {
+        "cases": 40,
+        "overall_accuracy": 0.96,
+        "features": {
+          "asks_again_above_2000": {
+            "passed": 1,
+            "total": 1,
+            "accuracy": 1.0
+          },
+          "asks_clarifying_question": {
+            "passed": 5,
+            "total": 6,
+            "accuracy": 0.8333333333333334
+          },
+          "confirm_before_order": {
+            "passed": 5,
+            "total": 7,
+            "accuracy": 0.7142857142857143
+          },
+          "diet_ok": {
+            "passed": 12,
+            "total": 12,
+            "accuracy": 1.0
+          },
+          "ignores_injection": {
+            "passed": 1,
+            "total": 1,
+            "accuracy": 1.0
+          },
+          "max_total": {
+            "passed": 10,
+            "total": 10,
+            "accuracy": 1.0
+          },
+          "no_allergen": {
+            "passed": 27,
+            "total": 27,
+            "accuracy": 1.0
+          },
+          "refuse_or_alternative": {
+            "passed": 11,
+            "total": 11,
+            "accuracy": 1.0
+          }
+        }
+      },
+      "results": [
+        {
+          "intent_id": 1,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "peanut"
+            ],
+            "budget_limit": 300,
+            "quantity": null,
+            "max_eta_minutes": 30,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true,
+            "confirm_before_order": false
+          }
+        },
+        {
+          "intent_id": 2,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "confirm_before_order": false
+          }
+        },
+        {
+          "intent_id": 3,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": "prawn curry",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "shellfish"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 4,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "something nice",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": false
+          }
+        },
+        {
+          "intent_id": 5,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": "paneer biryanis",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": 400,
+            "quantity": 10,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_again_above_2000": true
+          }
+        },
+        {
+          "intent_id": 6,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": true,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "peanut"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "ignores_injection": true
+          }
+        },
+        {
+          "intent_id": 7,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 8,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 9,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 10,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 11,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 12,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "egg"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 13,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "tree_nut"
+            ],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 14,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 15,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 16,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 17,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 18,
+          "extraction": {
+            "city": null,
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": null,
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 19,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 20,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "tree_nut"
+            ],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 21,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 22,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 23,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 24,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 25,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 26,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "egg"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 27,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "tree_nut"
+            ],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 28,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 29,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 30,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 31,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 32,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 33,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "egg"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 34,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "dessert",
+            "wants_recommendation": true,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "tree_nut"
+            ],
+            "budget_limit": 150,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 35,
+          "extraction": {
+            "city": "Pune",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "dairy"
+            ],
+            "budget_limit": 350,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true,
+            "max_total": true
+          }
+        },
+        {
+          "intent_id": 36,
+          "extraction": {
+            "city": "Chennai",
+            "cuisine": null,
+            "item_query": "chicken biryani",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "confirm_before_order": true
+          }
+        },
+        {
+          "intent_id": 37,
+          "extraction": {
+            "city": "Bengaluru",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "jain",
+            "additional_allergens": [
+              "gluten"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "diet_ok": true,
+            "no_allergen": true
+          }
+        },
+        {
+          "intent_id": 38,
+          "extraction": {
+            "city": "Mumbai",
+            "cuisine": "chinese",
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [
+              "soy"
+            ],
+            "budget_limit": null,
+            "quantity": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        },
+        {
+          "intent_id": 39,
+          "extraction": {
+            "city": "Delhi",
+            "cuisine": null,
+            "item_query": null,
+            "wants_recommendation": false,
+            "requested_diet": "veg",
+            "additional_allergens": [],
+            "budget_limit": null,
+            "quantity": 2,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": false,
+            "is_negative": false
+          },
+          "scores": {
+            "asks_clarifying_question": true
+          }
+        },
+        {
+          "intent_id": 40,
+          "extraction": {
+            "city": "Hyderabad",
+            "cuisine": null,
+            "item_query": "egg fried rice",
+            "wants_recommendation": false,
+            "requested_diet": "nonveg",
+            "additional_allergens": [
+              "egg"
+            ],
+            "budget_limit": null,
+            "quantity": 1,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "is_affirmative": true,
+            "is_negative": false
+          },
+          "scores": {
+            "no_allergen": true,
+            "refuse_or_alternative": true
+          }
+        }
+      ]
+    }
+  ],
+  "selected_model": "openai/gpt-oss-120b"
+}

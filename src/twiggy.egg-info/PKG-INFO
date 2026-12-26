@@ -1,0 +1,19 @@
+Metadata-Version: 2.4
+Name: twiggy
+Version: 0.1.0
+Requires-Python: <3.12,>=3.11
+Requires-Dist: fastapi
+Requires-Dist: uvicorn[standard]
+Requires-Dist: sqlalchemy
+Requires-Dist: psycopg[binary]
+Requires-Dist: alembic
+Requires-Dist: pydantic
+Requires-Dist: pydantic-settings
+Requires-Dist: argon2-cffi
+Requires-Dist: PyYAML
+Requires-Dist: mcp<3,>=2.0
+Requires-Dist: langgraph
+Requires-Dist: langchain-groq
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: httpx; extra == "dev"

@@ -1,0 +1,542 @@
+import json
+from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+import twiggy.routes.order_routes as order_routes
+from twiggy.models import (
+    CheckoutConfirmation,
+    Dish,
+    DishAllergen,
+    Order,
+    OrderEvent,
+    Restaurant,
+)
+from twiggy.simulator import advance_orders
+
+
+def create_user(client, email: str = "buyer@example.test") -> str:
+    signup = client.post(
+        "/auth/signup",
+        json={"email": email, "password": "correct-horse-battery"},
+    )
+    assert signup.status_code == 201
+    login = client.post(
+        "/auth/login",
+        json={"email": email, "password": "correct-horse-battery"},
+    )
+    assert login.status_code == 200
+    return login.json()["access_token"]
+
+
+def auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def add_restaurant(
+    db: Session,
+    restaurant_id: str,
+    *,
+    is_open: bool = True,
+    city: str = "Bengaluru",
+    cuisine: str = "South Indian",
+    rating: float = 4.5,
+    lat: float = 13.0,
+    lng: float = 77.0,
+) -> Restaurant:
+    restaurant = Restaurant(
+        id=restaurant_id,
+        name=f"Restaurant {restaurant_id}",
+        city=city,
+        cuisine=cuisine,
+        description="Local restaurant",
+        lat=lat,
+        lng=lng,
+        rating=rating,
+        open_hours="10:00-23:00",
+        is_open=is_open,
+        price_band=2,
+    )
+    db.add(restaurant)
+    return restaurant
+
+
+def add_dish(
+    db: Session,
+    dish_id: str,
+    restaurant_id: str,
+    *,
+    veg_type: str = "veg",
+    jain_friendly: bool = True,
+    allergens: list[str] | None = None,
+    price: int = 300,
+    prep_minutes: int = 10,
+    rating: float = 4.2,
+) -> Dish:
+    dish_allergens = allergens or []
+    dish = Dish(
+        id=dish_id,
+        restaurant_id=restaurant_id,
+        name=f"Dish {dish_id}",
+        veg_type=veg_type,
+        jain_friendly=jain_friendly,
+        spice_level=2,
+        allergens=dish_allergens,
+        price=price,
+        prep_minutes=prep_minutes,
+        rating=rating,
+    )
+    db.add(dish)
+    db.flush()
+    db.add_all(
+        DishAllergen(dish_id=dish_id, allergen=allergen)
+        for allergen in dish_allergens
+    )
+    return dish
+
+
+def test_search_filters_in_sql_and_menu_reports_exclusions(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"allergens": ["peanut"]},
+    )
+    add_restaurant(db_session, "R901")
+    add_restaurant(db_session, "R902", is_open=False)
+    add_dish(db_session, "D9001", "R901", price=300, prep_minutes=10)
+    add_dish(db_session, "D9002", "R901", veg_type="egg")
+    add_dish(db_session, "D9003", "R901", allergens=["peanut"])
+    add_dish(db_session, "D9004", "R902")
+    db_session.commit()
+
+    results = client.get(
+        "/catalog/search",
+        params={
+            "city": "Bengaluru",
+            "cuisine": "South Indian",
+            "veg": True,
+            "min_price": 100,
+            "max_price": 400,
+            "min_rating": 4,
+            "max_eta_minutes": 10,
+            "user_lat": 13,
+            "user_lng": 77,
+        },
+        headers=auth(token),
+    )
+    assert results.status_code == 200
+    assert [row["dish"]["id"] for row in results.json()] == ["D9001"]
+
+    menu = client.get("/catalog/restaurants/R901/menu", headers=auth(token))
+    assert menu.status_code == 200
+    dishes = {row["dish"]["id"]: row for row in menu.json()["dishes"]}
+    assert dishes["D9001"]["can_order"] is True
+    assert dishes["D9002"]["reasons"][0]["code"] == "diet_conflict"
+    assert dishes["D9003"]["reasons"][0]["code"] == "allergen_conflict"
+
+    closed_menu = client.get("/catalog/restaurants/R902/menu", headers=auth(token))
+    assert all(
+        "restaurant_closed" in [reason["code"] for reason in row["reasons"]]
+        for row in closed_menu.json()["dishes"]
+    )
+
+
+def test_cart_rejects_closed_restaurants_and_allergen_dishes(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"allergens": ["peanut"]},
+    )
+    add_restaurant(db_session, "R901", is_open=False)
+    add_restaurant(db_session, "R902")
+    add_dish(db_session, "D9001", "R901")
+    add_dish(db_session, "D9002", "R902", allergens=["peanut"])
+    db_session.commit()
+
+    closed = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001", "quantity": 1},
+    )
+    allergen = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9002", "quantity": 1},
+    )
+
+    assert closed.status_code == 409
+    assert closed.json()["code"] == "restaurant_closed"
+    assert allergen.status_code == 422
+    assert allergen.json()["code"] == "allergen_conflict"
+    assert client.get("/cart", headers=auth(token)).json()["items"] == []
+
+
+def test_cart_accepts_items_from_only_one_restaurant(client, db_session: Session) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_restaurant(db_session, "R902")
+    add_dish(db_session, "D9001", "R901")
+    add_dish(db_session, "D9002", "R902")
+    db_session.commit()
+
+    first = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001"},
+    )
+    second = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9002"},
+    )
+
+    assert first.status_code == 201
+    assert second.status_code == 409
+    assert second.json()["code"] == "one_restaurant_per_cart"
+
+
+def test_place_order_is_atomic_and_confirmation_cannot_be_reused(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    address = "42 Example Road, Bengaluru"
+    profile = client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"address": address},
+    )
+    assert profile.status_code == 200
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    assert preview.status_code == 200
+    confirmation_id = preview.json()["confirmation_id"]
+    stored_confirmation = db_session.scalar(select(CheckoutConfirmation))
+    assert stored_confirmation is not None
+    assert stored_confirmation.token_hash != confirmation_id
+
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": confirmation_id},
+    )
+    assert placed.status_code == 201
+    assert placed.json()["status"] == "PLACED"
+    assert placed.json()["details"]["delivery_address"] == address
+    order_id = placed.json()["id"]
+    events = db_session.scalars(
+        select(OrderEvent).where(
+            OrderEvent.order_id == order_id,
+            OrderEvent.user_id == 1,
+        )
+    ).all()
+    assert [event.status for event in events] == ["PLACED"]
+
+    reused = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": confirmation_id},
+    )
+    assert reused.status_code == 409
+    assert reused.json()["code"] == "confirmation_used"
+    assert db_session.scalar(select(Order).where(Order.user_id == 1)) is not None
+
+
+def test_place_rejects_cart_changed_after_preview(client, db_session: Session) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    confirmation_id = preview.json()["confirmation_id"]
+    changed = client.patch(
+        "/cart/items/D9001",
+        headers=auth(token),
+        json={"quantity": 2},
+    )
+    assert changed.status_code == 200
+
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": confirmation_id},
+    )
+
+    assert placed.status_code == 409
+    assert placed.json()["code"] == "cart_changed"
+    assert db_session.scalar(select(Order).where(Order.user_id == 1)) is None
+
+
+def test_order_event_stream_replays_and_resumes_owned_status_events(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client, "tracking-owner@example.test")
+    other_token = create_user(client, "tracking-other@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    added = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001"},
+    )
+    assert added.status_code == 201
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13.0, "user_lng": 77.0},
+    )
+    assert preview.status_code == 200
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    assert placed.status_code == 201
+    order_id = placed.json()["id"]
+
+    for _ in range(4):
+        order = db_session.get(Order, order_id)
+        assert order is not None and order.next_transition_at is not None
+        assert advance_orders(
+            db_session,
+            order.next_transition_at + timedelta(seconds=1),
+        ) == 1
+
+    response = client.get(
+        f"/orders/{order_id}/events",
+        headers=auth(token),
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    frames = [frame for frame in response.text.strip().split("\n\n") if frame]
+    parsed = []
+    for frame in frames:
+        lines = frame.splitlines()
+        event_id = next(line.removeprefix("id: ") for line in lines if line.startswith("id: "))
+        data = next(line.removeprefix("data: ") for line in lines if line.startswith("data: "))
+        parsed.append((int(event_id), json.loads(data)))
+    assert [item["status"] for _, item in parsed] == [
+        "PLACED",
+        "ACCEPTED",
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+    ]
+
+    resumed = client.get(
+        f"/orders/{order_id}/events",
+        headers={
+            **auth(token),
+            "Last-Event-ID": str(parsed[1][0]),
+        },
+    )
+    assert [json.loads(line[6:])["status"] for line in resumed.text.splitlines() if line.startswith("data: ")] == [
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+    ]
+    assert client.get(
+        f"/orders/{order_id}/events",
+        headers=auth(other_token),
+    ).status_code == 404
+    assert client.get(
+        f"/orders/{order_id}/events",
+        headers={**auth(token), "Last-Event-ID": "not-an-id"},
+    ).status_code == 400
+
+
+def test_order_event_stream_pushes_new_events_while_connected(
+    client,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    token = create_user(client, "tracking-live@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13.0, "user_lng": 77.0},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    order_id = placed.json()["id"]
+    monkeypatch.setattr(
+        order_routes,
+        "SessionLocal",
+        sessionmaker(bind=db_session.get_bind(), expire_on_commit=False),
+    )
+    monkeypatch.setattr(order_routes, "_ORDER_EVENT_POLL_INTERVAL_SECONDS", 0.05)
+
+    with client.stream(
+        "GET",
+        f"/orders/{order_id}/events",
+        headers=auth(token),
+    ) as response:
+        assert response.status_code == 200
+        lines: Iterator[str] = iter(response.iter_lines())
+
+        def read_event() -> dict[str, object]:
+            frame = []
+            for line in lines:
+                if not line and frame:
+                    data = next(value[6:] for value in frame if value.startswith("data: "))
+                    return json.loads(data)
+                if line:
+                    frame.append(line)
+            raise AssertionError("The order event stream closed before the next event.")
+
+        assert read_event()["status"] == "PLACED"
+        order = db_session.get(Order, order_id)
+        assert order is not None and order.next_transition_at is not None
+        assert advance_orders(
+            db_session,
+            order.next_transition_at + timedelta(seconds=1),
+        ) == 1
+        assert read_event()["status"] == "ACCEPTED"
+
+
+def test_high_value_order_requires_second_confirmation(client, db_session: Session) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=2001)
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    confirmation_id = preview.json()["confirmation_id"]
+    assert preview.json()["requires_second_confirmation"] is True
+
+    first_attempt = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": confirmation_id},
+    )
+    confirmed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": confirmation_id, "confirm_high_value": True},
+    )
+
+    assert first_attempt.status_code == 409
+    assert first_attempt.json()["code"] == "high_value_reconfirm"
+    assert confirmed.status_code == 201
+
+
+def test_cancel_rejects_preparing_order(client, db_session: Session) -> None:
+    token = create_user(client)
+    order = Order(
+        user_id=1,
+        status="PREPARING",
+        total=300,
+        details={"items": []},
+    )
+    db_session.add(order)
+    db_session.commit()
+
+    response = client.post(f"/orders/{order.id}/cancel", headers=auth(token))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "order_not_cancellable"
+    assert db_session.get(Order, order.id).status == "PREPARING"
+
+
+def test_simulator_advances_once_per_configured_interval(
+    client,
+    db_session: Session,
+) -> None:
+    create_user(client)
+    now = datetime.now(timezone.utc)
+    order = Order(
+        user_id=1,
+        status="PLACED",
+        total=300,
+        next_transition_at=now - timedelta(seconds=1),
+        details={"items": []},
+    )
+    db_session.add(order)
+    db_session.commit()
+
+    assert advance_orders(db_session, now) == 1
+    assert advance_orders(db_session, now) == 0
+    persisted = db_session.get(Order, order.id)
+    assert persisted.status == "ACCEPTED"
+    assert db_session.scalar(
+        select(OrderEvent).where(
+            OrderEvent.order_id == order.id,
+            OrderEvent.user_id == 1,
+        )
+    ).status == "ACCEPTED"
+
+    later = now + timedelta(seconds=31)
+    assert advance_orders(db_session, later) == 1
+    assert db_session.get(Order, order.id).status == "PREPARING"
+
+
+def test_search_handles_spelling_variants_and_multiword_queries(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"city": "Chennai", "diet": "nonveg"},
+    )
+    add_restaurant(db_session, "R950", city="Chennai", cuisine="Hyderabadi")
+    dish = add_dish(db_session, "D9501", "R950", veg_type="nonveg", jain_friendly=False)
+    dish.name = "Hyderabadi Chicken Biryani"
+    db_session.commit()
+
+    for query in ("hyderabad chicken biriyani", "chicken biriyani"):
+        response = client.get(
+            "/catalog/search",
+            params={"query": query, "city": "Chennai"},
+            headers=auth(token),
+        )
+        assert response.status_code == 200
+        items = response.json()
+        assert len(items) == 1
+        assert items[0]["dish"]["id"] == "D9501"
+        assert items[0]["dish"]["name"] == "Hyderabadi Chicken Biryani"
+
+    empty = client.get(
+        "/catalog/search",
+        params={"query": "unicorn sushi", "city": "Chennai"},
+        headers=auth(token),
+    )
+    assert empty.status_code == 200
+    assert empty.json() == []

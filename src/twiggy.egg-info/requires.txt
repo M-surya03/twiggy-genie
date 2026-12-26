@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+alembic
+pydantic
+pydantic-settings
+argon2-cffi
+PyYAML
+mcp<3,>=2.0
+langgraph
+langchain-groq
+
+[dev]
+pytest
+httpx

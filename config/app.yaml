@@ -1,0 +1,17 @@
+delivery_speed_kmh: 20
+order_status_interval_seconds: 30
+order_event_poll_interval_seconds: 2
+confirmation_ttl_seconds: 600
+groq_model: openai/gpt-oss-120b
+groq_eval_models:
+  - openai/gpt-oss-120b
+  - openai/gpt-oss-20b
+groq_prices:
+  openai/gpt-oss-120b:
+    input_per_million_usd: 0.33
+    output_per_million_usd: 0.71
+  openai/gpt-oss-20b:
+    input_per_million_usd: 0.17
+    output_per_million_usd: 0.36
+groq_price_source: https://console.groq.com/docs/models
+groq_price_checked_on: "2026-12-26"

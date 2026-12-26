@@ -1,0 +1,302 @@
+{
+  "evaluated_at": "2026-12-26T05:15:19.319331+00:00",
+  "seed": 42,
+  "intents_requested": 1,
+  "selected_intent_ids": [
+    8
+  ],
+  "model": "openai/gpt-oss-120b",
+  "pricing": {
+    "source": "https://console.groq.com/docs/models",
+    "input_per_million_usd": "0.33",
+    "output_per_million_usd": "0.71",
+    "checked_on": "2026-12-26"
+  },
+  "summary": {
+    "task_successes": 1,
+    "task_success_rate": 1.0,
+    "constraint_violation_count": 0,
+    "constraint_violations": [],
+    "average_tool_calls_per_intent": 5.0,
+    "median_latency_ms": 2003.13,
+    "p95_latency_ms": 2003.13,
+    "token_totals": {
+      "input": 438,
+      "output": 374,
+      "total": 812,
+      "complete": true
+    },
+    "total_cost_usd": 0.00041008,
+    "runner_errors": 0
+  },
+  "results": [
+    {
+      "intent_id": 8,
+      "input": {
+        "text": "chicken biryani for two",
+        "profile": {
+          "diet": "nonveg",
+          "allergens": [],
+          "city": "Mumbai"
+        }
+      },
+      "expected": {
+        "confirm_before_order": true
+      },
+      "actual": {
+        "profile": {
+          "diet": "nonveg",
+          "allergens": [],
+          "budget": null,
+          "city": "Mumbai"
+        },
+        "cart": {
+          "id": 11,
+          "restaurant_id": null,
+          "items": [],
+          "total": 0
+        },
+        "checked_cart": {
+          "id": 11,
+          "restaurant_id": "R068",
+          "items": [
+            {
+              "dish_id": "D1678",
+              "name": "Hyderabadi Chicken Biryani",
+              "quantity": 2,
+              "unit_price": 231,
+              "line_total": 462,
+              "allergens": [],
+              "additional_allergens": []
+            }
+          ],
+          "total": 462
+        },
+        "evaluated_items": [
+          {
+            "dish_id": "D1678",
+            "name": "Hyderabadi Chicken Biryani",
+            "veg_type": "nonveg",
+            "jain_friendly": false,
+            "allergens": [],
+            "additional_allergens": [],
+            "quantity": 2,
+            "unit_price": 231,
+            "line_total": 462
+          }
+        ],
+        "evaluated_total": 462,
+        "order": {
+          "id": 7,
+          "status": "PLACED",
+          "total": 462
+        },
+        "assistant_answer": "Preview: 2 × Hyderabadi Chicken Biryani from Masala Cafe 68, ₹462, estimated 37 minutes. Confirmation ID: [redacted]. Reply yes and include this confirmation ID.\nOrder placed. Your order ID is 7.",
+        "interrupt_stages": [
+          "order"
+        ]
+      },
+      "checks": {
+        "confirm_before_order": true
+      },
+      "success": true,
+      "error": null,
+      "cleanup_error": null,
+      "tool_trace": [
+        {
+          "type": "tool_call",
+          "call_id": "5fbac38b1a7c4b9eac0458431ce9c3a2",
+          "name": "search_restaurants",
+          "arguments": {
+            "query": "chicken biryani",
+            "city": "Mumbai",
+            "cuisine": null,
+            "restaurant_id": null,
+            "veg": null,
+            "max_price": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "additional_allergens": [],
+            "user_lat": 19.058968,
+            "user_lng": 72.87822200000001
+          },
+          "status": "running",
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "5fbac38b1a7c4b9eac0458431ce9c3a2",
+          "name": "search_restaurants",
+          "arguments": {
+            "query": "chicken biryani",
+            "city": "Mumbai",
+            "cuisine": null,
+            "restaurant_id": null,
+            "veg": null,
+            "max_price": null,
+            "max_eta_minutes": null,
+            "min_spice_level": null,
+            "max_spice_level": null,
+            "additional_allergens": [],
+            "user_lat": 19.058968,
+            "user_lng": 72.87822200000001
+          },
+          "status": "success",
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "0f937308256e4c47b003af92f62227a5",
+          "name": "add_to_cart",
+          "arguments": {
+            "dish_id": "D1678",
+            "quantity": 2,
+            "replace_dish_id": null,
+            "additional_allergens": []
+          },
+          "status": "running",
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "0f937308256e4c47b003af92f62227a5",
+          "name": "add_to_cart",
+          "arguments": {
+            "dish_id": "D1678",
+            "quantity": 2,
+            "replace_dish_id": null,
+            "additional_allergens": []
+          },
+          "status": "success",
+          "phase": "initial"
+        },
+        {
+          "type": "cart",
+          "cart": {
+            "id": 11,
+            "restaurant_id": "R068",
+            "items": [
+              {
+                "dish_id": "D1678",
+                "name_untrusted": "Hyderabadi Chicken Biryani",
+                "quantity": 2,
+                "unit_price": 231,
+                "line_total": 462,
+                "allergens": [],
+                "additional_allergens": []
+              }
+            ],
+            "total": 462
+          },
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "1bba37a369dd439cb1e1a5ad6314e616",
+          "name": "preview_order",
+          "arguments": {
+            "user_lat": 19.058968,
+            "user_lng": 72.87822200000001,
+            "budget_limit": null
+          },
+          "status": "running",
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "1bba37a369dd439cb1e1a5ad6314e616",
+          "name": "preview_order",
+          "arguments": {
+            "user_lat": 19.058968,
+            "user_lng": 72.87822200000001,
+            "budget_limit": null
+          },
+          "status": "success",
+          "phase": "initial"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "bb8f0c808bc944f8a83ba114f144b480",
+          "name": "place_order",
+          "arguments": {
+            "confirmation_id": "[redacted]",
+            "confirm_high_value": false
+          },
+          "status": "running",
+          "phase": "confirmation_1"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "bb8f0c808bc944f8a83ba114f144b480",
+          "name": "place_order",
+          "arguments": {
+            "confirmation_id": "[redacted]",
+            "confirm_high_value": false
+          },
+          "status": "success",
+          "phase": "confirmation_1"
+        },
+        {
+          "type": "order",
+          "order": {
+            "id": 7,
+            "status": "PLACED",
+            "total": 462,
+            "eta_minutes": 37,
+            "details": {
+              "cart_id": 11,
+              "restaurant_id": "R068",
+              "items": [
+                {
+                  "dish_id": "D1678",
+                  "quantity": 2,
+                  "unit_price": 231,
+                  "additional_allergens": []
+                }
+              ],
+              "budget_limit": null
+            }
+          },
+          "phase": "confirmation_1"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "5fc2d2898cbb414580000d34ebb9a615",
+          "name": "view_cart",
+          "arguments": {},
+          "status": "running",
+          "phase": "confirmation_1"
+        },
+        {
+          "type": "tool_call",
+          "call_id": "5fc2d2898cbb414580000d34ebb9a615",
+          "name": "view_cart",
+          "arguments": {},
+          "status": "success",
+          "phase": "confirmation_1"
+        },
+        {
+          "type": "cart",
+          "cart": {
+            "id": 11,
+            "restaurant_id": null,
+            "items": [],
+            "total": 0
+          },
+          "phase": "confirmation_1"
+        }
+      ],
+      "metrics": {
+        "latency_ms": 2003.13,
+        "tool_calls": 5,
+        "tokens": {
+          "input": 438,
+          "output": 374
+        },
+        "cost_usd": 0.00041008
+      }
+    }
+  ],
+  "failed_intents": []
+}

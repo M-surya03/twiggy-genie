@@ -1,0 +1,359 @@
+import asyncio
+import hmac
+import json
+import logging
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Any
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
+from fastapi.responses import StreamingResponse
+from langgraph.types import Command
+from pydantic import BaseModel, ConfigDict, Field
+
+from twiggy.agent.graph import agent_graph
+from twiggy.auth import get_current_user
+from twiggy.db import SessionLocal, get_db
+from twiggy.models import User
+from twiggy.services.history import (
+    clear_conversation_history,
+    list_conversation_history,
+    record_conversation_message,
+)
+from twiggy.settings import settings
+
+router = APIRouter(prefix="/voice", tags=["agent"])
+_TOKEN_PATTERN = re.compile(r"^Bearer\s+([A-Za-z0-9_-]{43})$", re.IGNORECASE)
+_LOGGER = logging.getLogger(__name__)
+
+
+class AgentChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=1, max_length=2000)
+    thread_id: str = Field(default_factory=lambda: uuid4().hex, min_length=1, max_length=64)
+    confirmation_id: str | None = Field(
+        default=None,
+        min_length=43,
+        max_length=43,
+        pattern=r"^[A-Za-z0-9_-]{43}$",
+    )
+
+
+class AgentConfirmationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_id: str = Field(
+        min_length=43,
+        max_length=43,
+        pattern=r"^[A-Za-z0-9_-]{43}$",
+    )
+
+
+EventEmitter = Callable[[dict[str, Any]], Awaitable[None]]
+GraphRunner = Callable[[EventEmitter], Awaitable[dict[str, Any]]]
+
+
+def _profile_for(user: User) -> dict[str, Any]:
+    return {
+        "diet": user.diet,
+        "allergens": user.allergens,
+        "budget": user.budget,
+        "city": user.city,
+    }
+
+
+def _thread_config(user_id: int, thread_id: str) -> dict[str, Any]:
+    return {"configurable": {"thread_id": f"{user_id}:{thread_id}"}}
+
+
+def _mcp_token(request: Request) -> str:
+    authorization = request.headers.get("authorization", "")
+    match = _TOKEN_PATTERN.fullmatch(authorization)
+    if match is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid bearer token is required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return match.group(1)
+
+
+def _eval_callbacks(request: Request, user_id: int) -> list[Any] | None:
+    expected_key = getattr(request.app.state, "eval_api_key", None)
+    callbacks = getattr(request.app.state, "eval_usage_callbacks", {})
+    if (
+        settings.app_env == "test"
+        and isinstance(expected_key, str)
+        and hmac.compare_digest(
+            expected_key,
+            request.headers.get("x-eval-key", ""),
+        )
+        and isinstance(callbacks, dict)
+    ):
+        callback = callbacks.get(user_id)
+        if callback is not None:
+            return [callback]
+    return None
+
+
+async def _prepare_chat(
+    payload: AgentChatRequest,
+    request: Request,
+    current_user: User,
+    event_emitter: EventEmitter | None = None,
+) -> tuple[dict[str, Any] | Command, dict[str, Any], dict[str, Any]]:
+    token = _mcp_token(request)
+    config = _thread_config(current_user.id, payload.thread_id)
+    context: dict[str, Any] = {
+        "mcp_token": token,
+        "mcp_endpoint": settings.mcp_endpoint,
+    }
+    callbacks = _eval_callbacks(request, current_user.id)
+    if callbacks is not None:
+        context["llm_callbacks"] = callbacks
+    if event_emitter is not None:
+        context["event_emitter"] = event_emitter
+
+    snapshot = await agent_graph.aget_state(config)
+    pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
+    if pending:
+        confirmation_id = payload.confirmation_id
+        if confirmation_id is None:
+            match = re.search(r"\b([A-Za-z0-9_-]{43})\b", payload.message)
+            if match:
+                confirmation_id = match.group(1)
+        graph_input: dict[str, Any] | Command = Command(
+            update={"profile": _profile_for(current_user)},
+            resume={
+                "message": payload.message,
+                "confirmation_id": confirmation_id,
+            },
+        )
+    else:
+        graph_input = {
+            "profile": _profile_for(current_user),
+            "user_message": payload.message,
+        }
+    return graph_input, config, context
+
+
+def _response_payload(result: dict[str, Any], thread_id: str) -> dict[str, Any]:
+    interruptions = [
+        interruption.value
+        for interruption in result.get("__interrupt__", [])
+    ]
+    message = result.get("answer", "")
+    if interruptions and interruptions[-1].get("message"):
+        message = interruptions[-1]["message"]
+    return {
+        "thread_id": thread_id,
+        "message": message,
+        "pending_confirmation": result.get("pending_confirmation"),
+        "interrupt": interruptions[-1] if interruptions else None,
+        "placed_order": result.get("placed_order"),
+        "last_options": result.get("last_options", []),
+    }
+
+
+def _sse(event_name: str, data: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream_graph(thread_id: str, runner: GraphRunner) -> StreamingResponse:
+    async def event_stream() -> AsyncIterator[str]:
+        queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+
+        async def emit(event: dict[str, Any]) -> None:
+            await queue.put(("event", event))
+
+        async def execute_graph() -> None:
+            try:
+                result = await runner(emit)
+            except Exception:
+                _LOGGER.exception("Voice stream graph execution failed")
+                await queue.put(
+                    (
+                        "error",
+                        {
+                            "code": "voice_request_failed",
+                            "message": "The assistant couldn't complete this request.",
+                        },
+                    )
+                )
+            else:
+                await queue.put(("result", result))
+            finally:
+                await queue.put(("close", None))
+
+        task = asyncio.create_task(execute_graph())
+        try:
+            while True:
+                kind, payload = await queue.get()
+                if kind == "event":
+                    yield _sse(payload["type"], payload)
+                elif kind == "error":
+                    yield _sse("error", payload)
+                elif kind == "result":
+                    response = _response_payload(payload, thread_id)
+                    yield _sse("done", response)
+                else:
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _persist_turn_messages(
+    user_id: int,
+    thread_id: str,
+    user_message: str | None,
+    response_payload: dict[str, Any],
+) -> None:
+    try:
+        with SessionLocal() as db:
+            if user_message:
+                record_conversation_message(db, user_id, thread_id, "user", user_message)
+            assistant_message = response_payload.get("message")
+            if isinstance(assistant_message, str) and assistant_message.strip():
+                placed = response_payload.get("placed_order")
+                order_id = placed.get("id") if isinstance(placed, dict) else None
+                record_conversation_message(
+                    db,
+                    user_id,
+                    thread_id,
+                    "assistant",
+                    assistant_message,
+                    order_id=order_id,
+                )
+    except Exception:
+        _LOGGER.exception("Failed to persist conversation history")
+
+
+@router.get("/history")
+def read_chat_history(
+    thread_id: str | None = None,
+    current_user: User = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    with SessionLocal() as db:
+        return list_conversation_history(db, current_user.id, thread_id=thread_id)
+
+
+@router.delete("/history")
+def delete_chat_history(
+    thread_id: str | None = None,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, int]:
+    with SessionLocal() as db:
+        deleted = clear_conversation_history(db, current_user.id, thread_id=thread_id)
+    return {"deleted": deleted}
+
+
+@router.post("/chat")
+async def chat(
+    payload: AgentChatRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    graph_input, config, context = await _prepare_chat(payload, request, current_user)
+    result = await agent_graph.ainvoke(
+        graph_input,
+        config=config,
+        context=context,
+    )
+    response = _response_payload(result, payload.thread_id)
+    _persist_turn_messages(current_user.id, payload.thread_id, payload.message, response)
+    return response
+
+
+@router.post("/chat/stream")
+async def chat_stream(
+    payload: AgentChatRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    async def run(event_emitter: EventEmitter) -> dict[str, Any]:
+        graph_input, config, context = await _prepare_chat(
+            payload,
+            request,
+            current_user,
+            event_emitter,
+        )
+        result = await agent_graph.ainvoke(
+            graph_input,
+            config=config,
+            context=context,
+        )
+        _persist_turn_messages(
+            current_user.id,
+            payload.thread_id,
+            payload.message,
+            _response_payload(result, payload.thread_id),
+        )
+        return result
+
+    return _stream_graph(payload.thread_id, run)
+
+
+@router.post("/confirm/{thread_id}/stream")
+async def confirm_stream(
+    payload: AgentConfirmationRequest,
+    request: Request,
+    thread_id: str = Path(min_length=1, max_length=64),
+    current_user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    token = _mcp_token(request)
+    config = _thread_config(current_user.id, thread_id)
+    snapshot = await agent_graph.aget_state(config)
+    pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
+    if not pending or pending.get("confirmation_id") != payload.confirmation_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Confirmation does not match the current preview.",
+        )
+
+    graph_input = Command(
+        update={"profile": _profile_for(current_user)},
+        resume={
+            "message": "yes",
+            "confirmation_id": payload.confirmation_id,
+        },
+    )
+    context: dict[str, Any] = {
+        "mcp_token": token,
+        "mcp_endpoint": settings.mcp_endpoint,
+    }
+    callbacks = _eval_callbacks(request, current_user.id)
+    if callbacks is not None:
+        context["llm_callbacks"] = callbacks
+
+    async def run(event_emitter: EventEmitter) -> dict[str, Any]:
+        context["event_emitter"] = event_emitter
+        result = await agent_graph.ainvoke(
+            graph_input,
+            config=config,
+            context=context,
+        )
+        _persist_turn_messages(
+            current_user.id,
+            thread_id,
+            "yes",
+            _response_payload(result, thread_id),
+        )
+        return result
+
+    return _stream_graph(thread_id, run)
