@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { apiRequest } from "../api.js";
+import { apiRequest } from "../lib/api.ts";
 import { friendlyError, money } from "./utils.js";
 
 export default function SharedGroupPage({

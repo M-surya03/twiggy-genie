@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { apiRequest, streamGetRequest, streamRequest } from "./api.js";
+import { apiRequest, streamGetRequest, streamRequest } from "./lib/api.ts";
 import DishDetailSheet from "./components/DishDetailSheet.jsx";
 import OrdersPage from "./components/OrdersPage.jsx";
 import PlatePanel from "./components/PlatePanel.jsx";

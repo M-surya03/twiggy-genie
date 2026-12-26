@@ -236,8 +236,14 @@ export function friendlyError(error, context = {}) {
   if (lower.includes("expired") || lower.includes("confirmation")) {
     return "This preview has expired. Review again.";
   }
-  if (lower.includes("network") || lower.includes("fetch") || lower.includes("connection") || lower.includes("stream ended")) {
-    return "Connection lost. Your cart is saved.";
+  if (
+    lower.includes("can't reach the twiggy server") ||
+    lower.includes("network") ||
+    lower.includes("fetch") ||
+    lower.includes("connection") ||
+    lower.includes("stream ended")
+  ) {
+    return "Can't reach the Twiggy server. Check your connection and try again.";
   }
   if (lower.includes("one_restaurant_per_cart")) {
     return "Your plate already has dishes from another restaurant. Finish that order or clear it first.";

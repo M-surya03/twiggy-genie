@@ -102,7 +102,7 @@ describe("Twiggy Genie UI utilities & styles", () => {
     );
     assert.equal(
       friendlyError(new TypeError("Failed to fetch")),
-      "Connection lost. Your cart is saved.",
+      "Can't reach the Twiggy server. Check your connection and try again.",
     );
   });
 
