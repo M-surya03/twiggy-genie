@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> list[str]:
         origins = [
-            origin.strip()
+            origin.strip().rstrip("/")
             for origin in self.cors_allowed_origins.split(",")
             if origin.strip()
         ]
