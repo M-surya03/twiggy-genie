@@ -129,6 +129,62 @@ def test_agent_clarifies_vague_and_contextless_edits() -> None:
     assert edit.get("pending_confirmation") is None
 
 
+def test_agent_searches_dish_when_parser_returns_empty_clarification(
+    monkeypatch,
+) -> None:
+    graph = create_agent_graph()
+    search_calls: list[dict[str, Any]] = []
+
+    async def fake_call_mcp_tool(
+        _context: dict[str, Any],
+        name: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        assert name == "search_restaurants"
+        search_calls.append(arguments)
+        return {"results": []}
+
+    def parser(message: str, _profile: dict[str, Any]) -> dict[str, Any]:
+        if message == "non-veg":
+            return {
+                "intent": "clarify",
+                "requested_diet": "nonveg",
+                "veg_filter": False,
+            }
+        return {"intent": "clarify"}
+
+    monkeypatch.setattr(
+        "twiggy.agent.nodes.call_mcp_tool",
+        fake_call_mcp_tool,
+    )
+    config = {"configurable": {"thread_id": f"clarify-followup-{uuid4().hex}"}}
+    context = {"intent_parser": parser, "use_llm": False}
+    profile = {
+        "diet": "nonveg",
+        "allergens": [],
+        "city": "Bengaluru",
+    }
+
+    async def run_turns() -> tuple[dict[str, Any], dict[str, Any]]:
+        first = await graph.ainvoke(
+            {"user_message": "non-veg", "profile": profile},
+            config=config,
+            context=context,
+        )
+        second = await graph.ainvoke(
+            {"user_message": "chicken biriyani"},
+            config=config,
+            context=context,
+        )
+        return first, second
+
+    first, second = asyncio.run(run_turns())
+
+    assert first["answer"] == "What kind of food or dish are you in the mood for?"
+    assert second["answer"] != first["answer"]
+    assert search_calls[0]["query"] == "chicken biriyani"
+
+
 def test_agent_does_not_claim_to_change_profile_settings() -> None:
     graph = create_agent_graph()
     result = asyncio.run(

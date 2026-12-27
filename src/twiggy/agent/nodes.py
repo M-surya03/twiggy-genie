@@ -304,6 +304,8 @@ _FILLER_WORDS = {
     "need",
     "nice",
     "non",
+    "non-veg",
+    "non-vegetarian",
     "nonveg",
     "of",
     "options",
@@ -628,6 +630,18 @@ async def parse_intent(
     else:
         intent = _extract_deterministically(text, profile, constraints)
 
+    if (
+        intent.intent in {"clarify", "search"}
+        and not intent.query_keywords
+        and not intent.item_query
+    ):
+        deterministic = _extract_deterministically(text, profile, constraints)
+        if deterministic.intent == "search" and deterministic.query_keywords:
+            intent.intent = "search"
+            intent.query_keywords = deterministic.query_keywords
+            intent.item_query = deterministic.item_query
+            intent.wants_recommendation = False
+
     normalized = text.casefold().strip()
     explicit_city = _explicit_city(text)
     if explicit_city is not None:
@@ -662,6 +676,8 @@ async def parse_intent(
     return {
         "intent": intent.model_dump(),
         "constraints": existing,
+        "answer": "",
+        "resume_action": None,
     }
 
 
