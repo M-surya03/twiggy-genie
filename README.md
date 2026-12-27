@@ -12,7 +12,7 @@ snapshot, and total.
 
 | Service | URL | Purpose |
 | --- | --- | --- |
-| Frontend | https://twiggy-genie-pi-blue.vercel.app | Genie web app. |
+| Frontend | [https://twiggy-genie-nine-theta.vercel.app](https://twiggy-genie-nine-theta.vercel.app/) | Genie web app. |
 | API docs | https://twiggy-genie-7wtb.onrender.com/docs | Swagger UI and REST schemas. |
 | Health | https://twiggy-genie-7wtb.onrender.com/health | Checks API and database connectivity. |
 | MCP | https://twiggy-genie-7wtb.onrender.com/mcp/ | Streamable HTTP MCP endpoint; use the trailing slash. Unauthenticated GETs to both `/mcp` and `/mcp/` returned 401, so authenticated redirect behavior remains TODO to verify. |
