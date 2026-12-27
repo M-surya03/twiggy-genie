@@ -97,6 +97,25 @@ def test_public_eval_token_endpoint_is_opt_in_and_rate_limited(
     assert limited.status_code == 429
 
 
+def test_eval_token_disabled_returns_404(client, monkeypatch):
+    monkeypatch.setattr(settings, "enable_eval_endpoint", False)
+    r = client.post("/api/eval/token", json={"diet": "veg", "city": "Bengaluru", "budget": 500})
+    assert r.status_code == 404
+
+
+def test_eval_token_enabled_returns_token_only(client, monkeypatch):
+    monkeypatch.setattr(settings, "enable_eval_endpoint", True)
+    r = client.post("/api/eval/token", json={"diet": "veg", "city": "Bengaluru", "budget": 500})
+    assert r.status_code == 201
+    assert set(r.json().keys()) == {"token"}
+
+
+def test_eval_token_rejects_bad_diet(client, monkeypatch):
+    monkeypatch.setattr(settings, "enable_eval_endpoint", True)
+    r = client.post("/api/eval/token", json={"diet": "keto", "city": "Bengaluru"})
+    assert r.status_code == 422
+
+
 def test_checker_uses_persisted_cart_and_catalog_constraints(
     db_session: Session,
 ) -> None:

@@ -46,8 +46,7 @@ class EvalProfile(BaseModel):
 
 
 class EvalTokenResponse(BaseModel):
-    user_id: int
-    access_token: str
+    token: str
 
 
 @router.post(
@@ -60,22 +59,10 @@ def create_eval_token(
     request: Request,
     db: Session = Depends(get_db),
 ) -> EvalTokenResponse:
-    expected_key = getattr(request.app.state, "eval_api_key", None)
-    if settings.app_env == "production" and settings.enable_eval_endpoint:
-        _EVAL_TOKEN_RATE_LIMITER.check_and_record(get_client_ip(request))
-    elif (
-        settings.app_env in {"development", "test"}
-        and isinstance(expected_key, str)
-        and expected_key
-    ):
-        supplied_key = request.headers.get("x-eval-key", "")
-        if not hmac.compare_digest(expected_key, supplied_key):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid evaluation key",
-            )
-    else:
+    if not settings.enable_eval_endpoint:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+    _EVAL_TOKEN_RATE_LIMITER.check_and_record(get_client_ip(request))
 
     user = User(
         email=f"eval-{uuid4().hex}@example.test",
@@ -92,6 +79,5 @@ def create_eval_token(
     access_token, token_hash = create_access_token()
     db.add(AccessToken(user_id=user.id, token_hash=token_hash))
     db.commit()
-    db.refresh(user)
 
-    return EvalTokenResponse(user_id=user.id, access_token=access_token)
+    return EvalTokenResponse(token=access_token)
