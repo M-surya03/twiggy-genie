@@ -28,6 +28,8 @@ from twiggy.models import (
     Restaurant,
     User,
 )
+from twiggy.simulator import advance_orders
+from twiggy.services.cart import add_items_to_cart
 from twiggy.services.errors import ServiceError
 
 _CONFIRMATION_TTL_SECONDS = positive_int("confirmation_ttl_seconds")
@@ -477,6 +479,54 @@ def get_user_order(db: Session, user_id: int, order_id: int) -> Order | None:
     )
 
 
+def reorder_order(db: Session, user: User, order_id: int) -> dict[str, Any]:
+    order = get_user_order(db, user.id, order_id)
+    if order is None:
+        raise ServiceError("order_not_found", "Order not found.", 404)
+
+    order_items = db.scalars(
+        select(OrderItem)
+        .where(
+            OrderItem.order_id == order_id,
+            OrderItem.user_id == user.id,
+        )
+        .order_by(OrderItem.id)
+    ).all()
+    if not order_items:
+        raise ServiceError("empty_order_items", "Order has no items to reorder.", 409)
+
+    extra_allergens_by_dish: dict[str, set[str]] = {}
+    details = order.details if isinstance(order.details, dict) else {}
+    detail_items = details.get("items", [])
+    if isinstance(detail_items, list):
+        for item in detail_items:
+            if not isinstance(item, dict):
+                continue
+            dish_id = item.get("dish_id")
+            allergens = item.get("additional_allergens", [])
+            if not isinstance(dish_id, str):
+                continue
+            if not isinstance(allergens, list) or any(
+                not isinstance(value, str) for value in allergens
+            ):
+                raise ServiceError(
+                    "invalid_cart",
+                    "Order contains invalid allergen constraints.",
+                    409,
+                )
+            extra_allergens_by_dish.setdefault(dish_id, set()).update(allergens)
+
+    additions = [
+        (
+            item.dish_id,
+            item.quantity,
+            sorted(extra_allergens_by_dish.get(item.dish_id, set())),
+        )
+        for item in order_items
+    ]
+    return add_items_to_cart(db, user, additions)
+
+
 def get_user_confirmation(
     db: Session,
     user_id: int,
@@ -503,6 +553,8 @@ def get_order_view(db: Session, user_id: int, order_id: int) -> dict[str, Any]:
     order = get_user_order(db, user_id, order_id)
     if order is None:
         raise ServiceError("order_not_found", "Order not found.", 404)
+    advance_orders(db, user_id=user_id, order_id=order_id)
+    db.refresh(order)
     events = db.scalars(
         select(OrderEvent)
         .where(OrderEvent.order_id == order_id, OrderEvent.user_id == user_id)
@@ -531,6 +583,8 @@ def list_order_events(
     order = get_user_order(db, user_id, order_id)
     if order is None:
         raise ServiceError("order_not_found", "Order not found.", 404)
+    advance_orders(db, user_id=user_id, order_id=order_id)
+    db.refresh(order)
 
     events = db.scalars(
         select(OrderEvent)
@@ -556,6 +610,7 @@ def list_order_events(
 
 
 def list_user_orders(db: Session, user_id: int) -> list[dict[str, Any]]:
+    advance_orders(db, user_id=user_id)
     orders = db.scalars(
         select(Order)
         .where(Order.user_id == user_id)
@@ -573,6 +628,10 @@ def list_user_orders(db: Session, user_id: int) -> list[dict[str, Any]]:
 
 
 def cancel_order(db: Session, user_id: int, order_id: int) -> dict[str, Any]:
+    if get_user_order(db, user_id, order_id) is None:
+        raise ServiceError("order_not_found", "Order not found.", 404)
+    advance_orders(db, user_id=user_id, order_id=order_id)
+
     with db.begin_nested():
         order = db.scalar(
             select(Order)

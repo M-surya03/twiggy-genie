@@ -4,6 +4,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from twiggy.models import ConversationMessage, Order, OrderItem, Restaurant
+from twiggy.simulator import advance_orders
 
 
 def list_order_history(
@@ -13,6 +14,7 @@ def list_order_history(
     limit: int = 25,
 ) -> list[dict[str, Any]]:
     """Return persisted order history with normalized order_items for a user."""
+    advance_orders(db, user_id=user_id)
     orders = db.scalars(
         select(Order)
         .where(Order.user_id == user_id)

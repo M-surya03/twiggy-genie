@@ -210,6 +210,169 @@ def test_cart_accepts_items_from_only_one_restaurant(client, db_session: Session
     assert second.json()["code"] == "one_restaurant_per_cart"
 
 
+def test_reorder_copies_order_items_into_a_new_cart(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+    added = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001", "quantity": 2},
+    )
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    old_cart_id = added.json()["id"]
+
+    reordered = client.post(
+        f"/orders/{placed.json()['id']}/reorder",
+        headers=auth(token),
+    )
+
+    assert reordered.status_code == 201
+    data = reordered.json()
+    assert data["id"] != old_cart_id
+    assert data["restaurant_id"] == "R901"
+    assert data["items"][0]["dish_id"] == "D9001"
+    assert data["items"][0]["quantity"] == 2
+    assert data["total"] == 600
+    assert db_session.get(Cart, old_cart_id).status == "ordered"
+
+
+def test_reorder_does_not_expose_another_users_order(
+    client,
+    db_session: Session,
+) -> None:
+    owner_token = create_user(client, "reorder-owner@example.test")
+    other_token = create_user(client, "reorder-other@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(owner_token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(owner_token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(owner_token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+
+    reordered = client.post(
+        f"/orders/{placed.json()['id']}/reorder",
+        headers=auth(other_token),
+    )
+
+    assert reordered.status_code == 404
+    assert reordered.json()["code"] == "order_not_found"
+    assert client.get("/cart", headers=auth(other_token)).json()["items"] == []
+
+
+def test_reorder_rechecks_diet_before_creating_a_cart(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    profile = client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"diet": "nonveg"},
+    )
+    assert profile.status_code == 200
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", veg_type="veg")
+    add_dish(db_session, "D9002", "R901", veg_type="nonveg", jain_friendly=False)
+    db_session.commit()
+    for dish_id in ("D9001", "D9002"):
+        assert client.post(
+            "/cart/items",
+            headers=auth(token),
+            json={"dish_id": dish_id},
+        ).status_code == 201
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    assert placed.status_code == 201
+    profile = client.patch(
+        "/auth/profile",
+        headers=auth(token),
+        json={"diet": "veg"},
+    )
+    assert profile.status_code == 200
+
+    reordered = client.post(
+        f"/orders/{placed.json()['id']}/reorder",
+        headers=auth(token),
+    )
+
+    assert reordered.status_code == 422
+    assert reordered.json()["code"] == "diet_conflict"
+    assert client.get("/cart", headers=auth(token)).json()["items"] == []
+
+
+def test_reorder_preserves_additional_allergen_constraints(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client, "reorder-allergen@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    added = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={
+            "dish_id": "D9001",
+            "additional_allergens": ["peanut"],
+        },
+    )
+    assert added.status_code == 201
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    assert placed.status_code == 201
+
+    dish = db_session.get(Dish, "D9001")
+    assert dish is not None
+    dish.allergens = ["peanut"]
+    db_session.commit()
+    reordered = client.post(
+        f"/orders/{placed.json()['id']}/reorder",
+        headers=auth(token),
+    )
+
+    assert reordered.status_code == 422
+    assert reordered.json()["code"] == "allergen_conflict"
+    assert client.get("/cart", headers=auth(token)).json()["items"] == []
+
+
 def test_place_order_is_atomic_and_confirmation_cannot_be_reused(
     client,
     db_session: Session,
@@ -606,14 +769,19 @@ def test_order_event_stream_replays_and_resumes_owned_status_events(
     )
     assert placed.status_code == 201
     order_id = placed.json()["id"]
-
-    for _ in range(4):
-        order = db_session.get(Order, order_id)
-        assert order is not None and order.next_transition_at is not None
-        assert advance_orders(
-            db_session,
-            order.next_transition_at + timedelta(seconds=1),
-        ) == 1
+    order = db_session.get(Order, order_id)
+    assert order is not None
+    now = datetime.now(timezone.utc)
+    order.next_transition_at = now - timedelta(hours=1)
+    placed_event = db_session.scalar(
+        select(OrderEvent).where(
+            OrderEvent.order_id == order_id,
+            OrderEvent.status == "PLACED",
+        )
+    )
+    assert placed_event is not None
+    placed_event.created_at = now - timedelta(hours=2)
+    db_session.commit()
 
     response = client.get(
         f"/orders/{order_id}/events",
@@ -656,6 +824,54 @@ def test_order_event_stream_replays_and_resumes_owned_status_events(
         f"/orders/{order_id}/events",
         headers={**auth(token), "Last-Event-ID": "not-an-id"},
     ).status_code == 400
+
+
+def test_order_read_catches_up_overdue_lifecycle_transitions(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client, "lifecycle-read@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    order_id = placed.json()["id"]
+    order = db_session.get(Order, order_id)
+    assert order is not None
+    now = datetime.now(timezone.utc)
+    order.next_transition_at = now - timedelta(hours=1)
+    placed_event = db_session.scalar(
+        select(OrderEvent).where(
+            OrderEvent.order_id == order_id,
+            OrderEvent.status == "PLACED",
+        )
+    )
+    assert placed_event is not None
+    placed_event.created_at = now - timedelta(hours=2)
+    db_session.commit()
+
+    response = client.get(f"/orders/{order_id}", headers=auth(token))
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "DELIVERED"
+    assert [event["status"] for event in response.json()["events"]] == [
+        "PLACED",
+        "ACCEPTED",
+        "PREPARING",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+    ]
+    assert db_session.get(Order, order_id).next_transition_at is None
 
 
 def test_order_event_stream_pushes_new_events_while_connected(
@@ -760,6 +976,59 @@ def test_cancel_rejects_preparing_order(client, db_session: Session) -> None:
     assert response.status_code == 409
     assert response.json()["code"] == "order_not_cancellable"
     assert db_session.get(Order, order.id).status == "PREPARING"
+
+
+def test_cancel_advances_due_order_before_checking_eligibility(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client, "cancel-lifecycle@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview.json()["confirmation_id"]},
+    )
+    order_id = placed.json()["id"]
+    now = datetime.now(timezone.utc)
+    order = db_session.get(Order, order_id)
+    assert order is not None
+    order.status = "ACCEPTED"
+    order.next_transition_at = now - timedelta(seconds=1)
+    placed_event = db_session.scalar(
+        select(OrderEvent).where(
+            OrderEvent.order_id == order_id,
+            OrderEvent.status == "PLACED",
+        )
+    )
+    assert placed_event is not None
+    placed_event.created_at = now - timedelta(minutes=2)
+    db_session.add(
+        OrderEvent(
+            user_id=1,
+            order_id=order_id,
+            status="ACCEPTED",
+            created_at=now - timedelta(minutes=1),
+        )
+    )
+    db_session.commit()
+
+    cancelled = client.post(
+        f"/orders/{order_id}/cancel",
+        headers=auth(token),
+    )
+
+    assert cancelled.status_code == 409
+    assert cancelled.json()["code"] == "order_not_cancellable"
+    assert db_session.get(Order, order_id).status == "PREPARING"
 
 
 def test_simulator_advances_once_per_configured_interval(

@@ -17,40 +17,70 @@ _STATUS_TRANSITIONS = {
 _ORDER_STATUS_INTERVAL_SECONDS = positive_int("order_status_interval_seconds")
 
 
-def advance_orders(db: Session, now: datetime | None = None) -> int:
-    current_time = now or datetime.now(timezone.utc)
+def _utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def advance_orders(
+    db: Session,
+    now: datetime | None = None,
+    *,
+    user_id: int | None = None,
+    order_id: int | None = None,
+) -> int:
+    current_time = _utc(now or datetime.now(timezone.utc))
     interval = timedelta(seconds=_ORDER_STATUS_INTERVAL_SECONDS)
     advanced = 0
 
     with db.begin_nested():
-        user_ids = db.scalars(select(User.id)).all()
-        for user_id in user_ids:
-            orders = db.scalars(
+        user_ids = (
+            [user_id]
+            if user_id is not None
+            else db.scalars(select(User.id)).all()
+        )
+        for owner_id in user_ids:
+            statement = (
                 select(Order)
                 .where(
-                    Order.user_id == user_id,
+                    Order.user_id == owner_id,
                     Order.status.in_(_STATUS_TRANSITIONS),
                     Order.next_transition_at <= current_time,
                 )
                 .with_for_update(skip_locked=True)
-            ).all()
+            )
+            if order_id is not None:
+                statement = statement.where(Order.id == order_id)
+            orders = db.scalars(statement).all()
             for order in orders:
-                next_status = _STATUS_TRANSITIONS[order.status]
-                order.status = next_status
-                order.next_transition_at = (
-                    None
-                    if next_status == "DELIVERED"
-                    else current_time + interval
-                )
-                db.add(
-                    OrderEvent(
-                        user_id=user_id,
-                        order_id=order.id,
-                        status=next_status,
-                        created_at=current_time,
+                transition_at = order.next_transition_at
+                if transition_at is None:
+                    continue
+                transition_at = _utc(transition_at)
+                while (
+                    order.status in _STATUS_TRANSITIONS
+                    and transition_at <= current_time
+                ):
+                    next_status = _STATUS_TRANSITIONS[order.status]
+                    order.status = next_status
+                    order.next_transition_at = (
+                        None
+                        if next_status == "DELIVERED"
+                        else transition_at + interval
                     )
-                )
-                advanced += 1
+                    db.add(
+                        OrderEvent(
+                            user_id=owner_id,
+                            order_id=order.id,
+                            status=next_status,
+                            created_at=transition_at,
+                        )
+                    )
+                    advanced += 1
+                    if order.next_transition_at is None:
+                        break
+                    transition_at += interval
         db.flush()
     db.commit()
     return advanced

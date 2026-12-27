@@ -131,27 +131,54 @@ def view_cart_by_id(db: Session, user_id: int, cart_id: int) -> dict[str, Any]:
     }
 
 
-def add_to_cart(
+def _apply_cart_additions(
     db: Session,
     user: User,
-    dish_id: str,
-    quantity: int,
+    additions: list[tuple[str, int, list[str]]],
     *,
     replace_dish_id: str | None = None,
-    additional_allergens: list[str] | None = None,
 ) -> dict[str, Any]:
-    if quantity <= 0:
-        raise ServiceError("invalid_quantity", "Quantity must be positive.", 422)
-    additional_allergens = sorted(set(additional_allergens or []))
-    unsupported_allergens = sorted(set(additional_allergens) - DATASET_ALLERGENS)
-    if unsupported_allergens:
-        raise ServiceError(
-            "unsupported_allergen",
-            f"Unsupported allergens: {', '.join(unsupported_allergens)}.",
-            422,
+    if not additions:
+        raise ServiceError("empty_order_items", "Order has no items to add.", 409)
+
+    validated_additions: list[tuple[Dish, Restaurant, int, list[str]]] = []
+    for dish_id, quantity, raw_allergens in additions:
+        if (
+            isinstance(quantity, bool)
+            or not isinstance(quantity, int)
+            or quantity <= 0
+        ):
+            raise ServiceError("invalid_quantity", "Quantity must be positive.", 422)
+        if not isinstance(raw_allergens, list) or any(
+            not isinstance(value, str) for value in raw_allergens
+        ):
+            raise ServiceError(
+                "invalid_cart",
+                "Cart contains invalid allergen constraints.",
+                409,
+            )
+        additional_allergens = sorted(set(raw_allergens))
+        unsupported_allergens = sorted(set(additional_allergens) - DATASET_ALLERGENS)
+        if unsupported_allergens:
+            raise ServiceError(
+                "unsupported_allergen",
+                f"Unsupported allergens: {', '.join(unsupported_allergens)}.",
+                422,
+            )
+        dish, restaurant = _dish_and_restaurant(db, dish_id)
+        _enforce_dish_guardrails(dish, restaurant, user, additional_allergens)
+        validated_additions.append(
+            (dish, restaurant, quantity, additional_allergens)
         )
-    dish, restaurant = _dish_and_restaurant(db, dish_id)
-    _enforce_dish_guardrails(dish, restaurant, user, additional_allergens)
+
+    restaurant_ids = {restaurant.id for _, restaurant, _, _ in validated_additions}
+    if len(restaurant_ids) != 1:
+        raise ServiceError(
+            "one_restaurant_per_cart",
+            "A cart can contain items from only one restaurant.",
+            409,
+        )
+    restaurant = validated_additions[0][1]
 
     with db.begin_nested():
         cart = _owned_cart(db, user.id, lock=True)
@@ -181,30 +208,56 @@ def add_to_cart(
                 "A cart can contain items from only one restaurant.",
                 409,
             )
-        existing = next(
-            (item for item in updated_items if item.get("dish_id") == dish.id),
-            None,
-        )
-        if existing is None:
-            updated_items.append(
-                {
-                    "dish_id": dish.id,
-                    "quantity": quantity,
-                    "additional_allergens": additional_allergens,
-                }
+        for dish, _, quantity, additional_allergens in validated_additions:
+            existing = next(
+                (item for item in updated_items if item.get("dish_id") == dish.id),
+                None,
             )
-        else:
-            existing["quantity"] = int(existing.get("quantity", 1)) + quantity
-            existing["additional_allergens"] = sorted(
-                set(existing.get("additional_allergens", []))
-                | set(additional_allergens)
-            )
+            if existing is None:
+                updated_items.append(
+                    {
+                        "dish_id": dish.id,
+                        "quantity": quantity,
+                        "additional_allergens": additional_allergens,
+                    }
+                )
+            else:
+                existing["quantity"] = int(existing.get("quantity", 1)) + quantity
+                existing["additional_allergens"] = sorted(
+                    set(existing.get("additional_allergens", []))
+                    | set(additional_allergens)
+                )
         cart.restaurant_id = restaurant.id
         cart.items = updated_items
         _invalidate_cart_previews(db, cart.id)
         db.flush()
     db.commit()
     return view_cart(db, user.id)
+
+
+def add_items_to_cart(
+    db: Session,
+    user: User,
+    additions: list[tuple[str, int, list[str]]],
+) -> dict[str, Any]:
+    return _apply_cart_additions(db, user, additions)
+
+
+def add_to_cart(
+    db: Session,
+    user: User,
+    dish_id: str,
+    quantity: int,
+    *,
+    replace_dish_id: str | None = None,
+    additional_allergens: list[str] | None = None,
+) -> dict[str, Any]:
+    return _apply_cart_additions(
+        db,
+        user,
+        [(dish_id, quantity, additional_allergens or [])],
+        replace_dish_id=replace_dish_id,
+    )
 
 
 def update_cart_item(

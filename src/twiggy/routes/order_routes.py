@@ -23,6 +23,7 @@ from twiggy.services.orders import (
     list_user_orders,
     place_order,
     preview_order,
+    reorder_order,
 )
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -109,6 +110,15 @@ def cancel(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     return cancel_order(db, current_user.id, order_id)
+
+
+@router.post("/{order_id}/reorder", status_code=201)
+def reorder(
+    order_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    return reorder_order(db, current_user, order_id)
 
 
 @router.get("/{order_id}/confirmation")
