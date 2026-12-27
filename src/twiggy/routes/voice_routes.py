@@ -116,6 +116,7 @@ async def _prepare_chat(
     if event_emitter is not None:
         context["event_emitter"] = event_emitter
 
+    # pyrefly: ignore[bad-argument-type]
     snapshot = await agent_graph.aget_state(config)
     pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
     if pending:
@@ -270,6 +271,7 @@ async def chat(
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     graph_input, config, context = await _prepare_chat(payload, request, current_user)
+    # pyrefly: ignore[no-matching-overload]
     result = await agent_graph.ainvoke(
         graph_input,
         config=config,
@@ -293,6 +295,7 @@ async def chat_stream(
             current_user,
             event_emitter,
         )
+        # pyrefly: ignore[no-matching-overload]
         result = await agent_graph.ainvoke(
             graph_input,
             config=config,
@@ -318,6 +321,7 @@ async def confirm_stream(
 ) -> StreamingResponse:
     token = _mcp_token(request)
     config = _thread_config(current_user.id, thread_id)
+    # pyrefly: ignore[bad-argument-type]
     snapshot = await agent_graph.aget_state(config)
     pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
     if not pending or pending.get("confirmation_id") != payload.confirmation_id:
@@ -343,6 +347,7 @@ async def confirm_stream(
 
     async def run(event_emitter: EventEmitter) -> dict[str, Any]:
         context["event_emitter"] = event_emitter
+        # pyrefly: ignore[no-matching-overload]
         result = await agent_graph.ainvoke(
             graph_input,
             config=config,

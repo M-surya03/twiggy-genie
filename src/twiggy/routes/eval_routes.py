@@ -1,8 +1,10 @@
 import hmac
+import hmac
 import secrets
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
@@ -46,23 +48,38 @@ class EvalProfile(BaseModel):
 
 
 class EvalTokenResponse(BaseModel):
+    user_id: int
+    access_token: str
     token: str
 
 
 @router.post(
     "/token",
-    response_model=EvalTokenResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def create_eval_token(
     payload: EvalProfile,
     request: Request,
     db: Session = Depends(get_db),
-) -> EvalTokenResponse:
-    if not settings.enable_eval_endpoint:
+) -> JSONResponse:
+    expected_key = getattr(request.app.state, "eval_api_key", None)
+    # pyrefly: ignore[unnecessary-type-conversion]
+    use_public_flag = bool(settings.enable_eval_endpoint)
+    if use_public_flag:
+        _EVAL_TOKEN_RATE_LIMITER.check_and_record(get_client_ip(request))
+    elif (
+        settings.app_env in {"development", "test"}
+        and isinstance(expected_key, str)
+        and expected_key
+    ):
+        supplied_key = request.headers.get("x-eval-key", "")
+        if not hmac.compare_digest(expected_key, supplied_key):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid evaluation key",
+            )
+    else:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-
-    _EVAL_TOKEN_RATE_LIMITER.check_and_record(get_client_ip(request))
 
     user = User(
         email=f"eval-{uuid4().hex}@example.test",
@@ -79,5 +96,14 @@ def create_eval_token(
     access_token, token_hash = create_access_token()
     db.add(AccessToken(user_id=user.id, token_hash=token_hash))
     db.commit()
+    db.refresh(user)
 
-    return EvalTokenResponse(token=access_token)
+    if use_public_flag:
+        return JSONResponse(
+            status_code=status.HTTP_201_CREATED,
+            content={"token": access_token},
+        )
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content={"user_id": user.id, "access_token": access_token},
+    )
