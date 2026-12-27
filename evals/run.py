@@ -26,7 +26,6 @@ from twiggy.models import (
     AccessToken,
     Cart,
     CheckoutConfirmation,
-    Confirmation,
     Dish,
     Group,
     Order,
@@ -182,7 +181,6 @@ def _cleanup_user(user_id: int) -> None:
                 CheckoutConfirmation.user_id == user_id
             )
         )
-        db.execute(delete(Confirmation).where(Confirmation.user_id == user_id))
         db.execute(delete(Order).where(Order.user_id == user_id))
         db.execute(delete(Group).where(Group.user_id == user_id))
         db.execute(delete(Cart).where(Cart.user_id == user_id))

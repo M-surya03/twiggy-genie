@@ -21,7 +21,6 @@ from twiggy.guardrails import (
 from twiggy.models import (
     Cart,
     CheckoutConfirmation,
-    Confirmation,
     Dish,
     Order,
     OrderEvent,
@@ -405,6 +404,8 @@ def place_order(
             next_transition_at=now
             + timedelta(seconds=positive_int("order_status_interval_seconds")),
             delivery_address=user.address,
+            delivery_address_snapshot=user.address,
+            restaurant_name_snapshot=restaurant_name,
             details=snapshot,
         )
         db.add(order)
@@ -420,7 +421,6 @@ def place_order(
                 status="PLACED",
             )
         )
-        db.add(Confirmation(user_id=user.id, order_id=order.id, confirmed=True))
         checkout.used_at = now
         checkout.order_id = order.id
         cart.status = "ordered"
@@ -448,11 +448,17 @@ def get_user_confirmation(
     db: Session,
     user_id: int,
     order_id: int,
-) -> Confirmation:
+) -> CheckoutConfirmation:
     confirmation = db.scalar(
-        select(Confirmation).where(
-            Confirmation.order_id == order_id,
-            Confirmation.user_id == user_id,
+        select(CheckoutConfirmation)
+        .where(
+            CheckoutConfirmation.order_id == order_id,
+            CheckoutConfirmation.user_id == user_id,
+        )
+        .order_by(
+            CheckoutConfirmation.legacy_confirmation_id.is_not(None).desc(),
+            CheckoutConfirmation.legacy_confirmation_id,
+            CheckoutConfirmation.id,
         )
     )
     if confirmation is None:

@@ -1,11 +1,19 @@
 import base64
 import hashlib
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from twiggy.models import AccessToken, Cart, Confirmation, Group, Order, User
+from twiggy.models import (
+    AccessToken,
+    Cart,
+    CheckoutConfirmation,
+    Group,
+    Order,
+    User,
+)
 
 
 def signup(client, email: str, password: str = "correct-horse-battery") -> dict:
@@ -104,20 +112,33 @@ def test_user_cannot_read_another_users_owned_resources(
     group = Group(user_id=user_a["id"], name="Alice's group")
     db_session.add_all([cart, order, group])
     db_session.flush()
-    confirmation = Confirmation(
+    now = datetime.now(timezone.utc)
+    confirmation = CheckoutConfirmation(
         user_id=user_a["id"],
+        cart_id=cart.id,
         order_id=order.id,
-        confirmed=True,
+        token_hash="a" * 64,
+        snapshot_hash="b" * 64,
+        total=100,
+        eta_minutes=10,
+        eta_lat=12.97,
+        eta_lng=77.59,
+        expires_at=now + timedelta(minutes=10),
+        used_at=now,
+        legacy_confirmation_id=42,
     )
     db_session.add(confirmation)
     db_session.commit()
 
     assert client.get(f"/cart/{cart.id}", headers=bearer(token_a)).status_code == 200
     assert client.get(f"/orders/{order.id}", headers=bearer(token_a)).status_code == 200
-    assert client.get(
+    own_confirmation = client.get(
         f"/orders/{order.id}/confirmation",
         headers=bearer(token_a),
-    ).status_code == 200
+    )
+    assert own_confirmation.status_code == 200
+    assert own_confirmation.json()["id"] == 42
+    assert own_confirmation.json()["confirmed"] is True
     assert client.get(f"/groups/{group.id}", headers=bearer(token_a)).status_code == 200
 
     assert client.get(f"/cart/{cart.id}", headers=bearer(token_b)).status_code == 404

@@ -3,7 +3,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session, sessionmaker
 
 import twiggy.routes.order_routes as order_routes
@@ -246,6 +246,16 @@ def test_place_order_is_atomic_and_confirmation_cannot_be_reused(
     assert placed.json()["status"] == "PLACED"
     assert placed.json()["details"]["delivery_address"] == address
     order_id = placed.json()["id"]
+    placed_order = db_session.get(Order, order_id)
+    assert placed_order is not None
+    assert placed_order.delivery_address_snapshot == address
+    assert placed_order.restaurant_name_snapshot == "Restaurant R901"
+    assert db_session.scalar(
+        select(CheckoutConfirmation).where(
+            CheckoutConfirmation.order_id == order_id,
+        )
+    ).used_at is not None
+    assert "confirmations" not in inspect(db_session.get_bind()).get_table_names()
     events = db_session.scalars(
         select(OrderEvent).where(
             OrderEvent.order_id == order_id,

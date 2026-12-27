@@ -119,9 +119,9 @@ def read_confirmation(
 ) -> dict[str, Any]:
     confirmation = get_user_confirmation(db, current_user.id, order_id)
     return {
-        "id": confirmation.id,
+        "id": confirmation.legacy_confirmation_id or confirmation.id,
         "order_id": confirmation.order_id,
-        "confirmed": confirmation.confirmed,
+        "confirmed": confirmation.used_at is not None,
     }
 
 

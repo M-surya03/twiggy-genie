@@ -22,7 +22,6 @@ from twiggy.models import (
     AccessToken,
     Cart,
     CheckoutConfirmation,
-    Confirmation,
     Group,
     Order,
     OrderEvent,
@@ -193,7 +192,6 @@ def live_mcp(
                         CheckoutConfirmation.user_id == user_id
                     )
                 )
-                db.execute(delete(Confirmation).where(Confirmation.user_id == user_id))
                 db.execute(delete(Order).where(Order.user_id == user_id))
                 db.execute(delete(Group).where(Group.user_id == user_id))
                 db.execute(delete(Cart).where(Cart.user_id == user_id))

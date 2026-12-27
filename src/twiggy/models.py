@@ -119,6 +119,8 @@ class Order(Base):
         index=True,
     )
     delivery_address: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    delivery_address_snapshot: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    restaurant_name_snapshot: Mapped[str | None] = mapped_column(String(160), nullable=True)
     details: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
 
@@ -158,35 +160,51 @@ class ConversationMessage(Base):
     )
 
 
-class Confirmation(Base):
-    __tablename__ = "confirmations"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
-    confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-
-
 class CheckoutConfirmation(Base):
     __tablename__ = "checkout_confirmations"
+    __table_args__ = (
+        Index(
+            "uq_checkout_confirmations_legacy_id",
+            "legacy_confirmation_id",
+            unique=True,
+            postgresql_where=text("legacy_confirmation_id IS NOT NULL"),
+            sqlite_where=text("legacy_confirmation_id IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
-    cart_id: Mapped[int] = mapped_column(ForeignKey("carts.id"), nullable=False, index=True)
+    cart_id: Mapped[int | None] = mapped_column(
+        ForeignKey("carts.id"),
+        nullable=True,
+        index=True,
+    )
     order_id: Mapped[int | None] = mapped_column(
         ForeignKey("orders.id"),
         nullable=True,
         index=True,
     )
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
-    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    total: Mapped[int] = mapped_column(Integer, nullable=False)
+    token_hash: Mapped[str | None] = mapped_column(
+        String(64),
+        unique=True,
+        index=True,
+        nullable=True,
+    )
+    snapshot_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     budget_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    eta_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
-    eta_lat: Mapped[float] = mapped_column(Float, nullable=False)
-    eta_lng: Mapped[float] = mapped_column(Float, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    eta_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    eta_lat: Mapped[float | None] = mapped_column(Float, nullable=True)
+    eta_lng: Mapped[float | None] = mapped_column(Float, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    legacy_confirmation_id: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
