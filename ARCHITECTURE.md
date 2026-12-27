@@ -63,9 +63,14 @@ backend. The Render service plan was also not verified.
    transaction. It marks the cart ordered and consumes the checkout
    confirmation.
 8. **Advance status.** `simulator.py` polls persisted `next_transition_at`
-   values and writes transitions to `order_events`. `GET
-   /orders/{order_id}/events` streams owned events as SSE and resumes from
-   `Last-Event-ID`.
+   values and order reads catch up any overdue transitions, then writes them
+   to `order_events`. `GET /orders/{order_id}/events` streams owned events as
+   SSE and resumes from `Last-Event-ID`.
+
+Order history can be reordered through `POST /orders/{order_id}/reorder`.
+The service copies the prior line quantities into the user's open cart,
+resolves current catalog records, and reruns the same diet, allergen, open
+restaurant, and one-restaurant checks as a regular cart addition.
 
 ## Guardrail enforcement
 
@@ -86,15 +91,15 @@ functions, so a client cannot bypass a rule by changing its wording.
 The prompt tells the model how to use results, but only service checks enforce
 eligibility and checkout safety.
 
-## Data model from PostgreSQL `\d`
+## Data model
 
 Unchanged column types and nullability below come from `psql \d` against the
-configured PostgreSQL database at revision `e1b8c4f2a901`. Columns marked
-"added by `92f6c0a04b1d`" and the revised confirmation nullability were
-verified by upgrading, downgrading, and re-upgrading an isolated PostgreSQL
-test database. The configured database was not migrated. `PK` means primary
-key; `FK` names a database foreign key. Defaults and unique indexes are
-included where shown by `\d`.
+configured PostgreSQL database at revision `e1b8c4f2a901`. The order snapshot
+and confirmation migration was round-trip tested against isolated PostgreSQL;
+the saved-address and contributor migration is covered by a SQLite
+upgrade/downgrade regression test. The configured database was not migrated.
+`PK` means primary key; `FK` names a database foreign key. Defaults and unique
+indexes are included where shown by `\d` or the migration.
 
 ### `access_tokens`
 
@@ -229,6 +234,7 @@ Stores items contributed to a shared group order.
 | `id` | `integer` | no | PK | Group item identifier. |
 | `group_id` | `integer` | no | FK → `order_groups.id` | Group. |
 | `dish_id` | `character varying(8)` | no | FK → `dishes.id` | Selected dish. |
+| `added_by_user_id` | `integer` | yes; added by `c3d9a5e8b721` | FK → `users.id` | Authenticated contributor; legacy anonymous rows remain null. |
 | `added_by` | `character varying(80)` | no | — | Contributor display name. |
 | `quantity` | `integer` | no; default `1` | — | Quantity. |
 | `unit_price` | `integer` | no | — | Price captured when added. |
@@ -316,17 +322,34 @@ Stores account credentials as a hash and user ordering preferences.
 | `diet` | `character varying(20)` | no | — | Diet preference. |
 | `allergens` | `json` | no | — | User allergen preferences. |
 | `budget` | `integer` | yes | — | Optional profile budget. |
-| `address` | `character varying(500)` | yes | — | Delivery address. |
+| `address` | `character varying(500)` | yes | — | Compatibility mirror of the default saved delivery address. |
 | `city` | `character varying(80)` | yes | — | Profile city. |
+
+### `user_addresses` (added by `c3d9a5e8b721`)
+
+Stores a user's saved delivery addresses. Existing non-empty `users.address`
+values are migrated as the default address. The partial unique index allows at
+most one default per user.
+
+| Column | Type | Nullable | Key or constraint | Meaning |
+| --- | --- | --- | --- | --- |
+| `id` | `integer` | no | PK | Saved address identifier. |
+| `user_id` | `integer` | no | FK → `users.id`; indexed | Address owner. |
+| `label` | `character varying(80)` | no | — | User-provided label. |
+| `address` | `character varying(500)` | no | — | Delivery address text. |
+| `is_default` | `boolean` | no; default `false` | Partial unique index with `user_id` when true. | Checkout address selection. |
+| `created_at` | `timestamp with time zone` | no; default `now()` | — | Creation time. |
 
 ### Relationships and duplicated snapshots
 
-The ER diagram shows the schema after migration `92f6c0a04b1d` and draws only
-foreign keys verified by `psql \d`:
+The ER diagram shows the schema defined by migration `c3d9a5e8b721`; the new
+address and contributor relationships come from that migration and have not
+been applied to the configured database:
 
 ```mermaid
 erDiagram
     users ||--o{ access_tokens : owns
+    users ||--o{ user_addresses : saves
     users ||--o{ carts : owns
     restaurants ||--o{ carts : selected_for
     users ||--o{ checkout_confirmations : confirms
@@ -340,6 +363,7 @@ erDiagram
     orders ||--o{ order_events : has_events
     order_groups ||--o{ order_group_items : contains
     dishes ||--o{ order_group_items : selected
+    users o|--o{ order_group_items : contributes
     users ||--o{ order_groups : owns
     orders ||--o{ order_items : contains
     users ||--o{ order_items : owns
@@ -395,7 +419,7 @@ claiming an option was formally evaluated.
 | Confirmation IDs | Direct placement without preview is rejected by the implemented flow; other alternatives are not recorded. | Short-lived random confirmation token; store hash and checkout snapshot hash. | Bind confirmation to user, cart contents, total, ETA, delivery coordinates, and expiry; reject replay and stale cart. |
 | Order snapshots | Keeping only current catalog references is an alternative; formal comparison is not recorded. | Save dish and restaurant names and unit price in `order_items`. | Preserve the purchased description if catalog labels or prices later change. |
 | LangGraph interrupt | Other orchestration choices are not recorded. | Pause at a graph interrupt between preview and placement. | The agent waits for explicit user confirmation before invoking placement. |
-| Persisted order schedule | In-memory-only timers are not recorded as a formal alternative. | Persist `next_transition_at`; poll due database rows. | The due time survives process restarts. A running application process is still required to advance orders; this is not an external serverless scheduler. |
+| Persisted order schedule | In-memory-only timers are not recorded as a formal alternative. | Persist `next_transition_at`; poll due rows and catch up on order reads. | The due time survives process restarts. Reads can advance overdue orders; the in-process poller advances orders without reads. |
 | Single source of truth for rules | Duplicated REST, MCP, and prompt checks are rejected in `DECISIONS.md`. | Keep reusable rules in `guardrails.py` and call them from services. | REST and MCP share the same server-side enforcement. |
 
 ## Failure modes
@@ -414,10 +438,9 @@ claiming an option was formally evaluated.
 - **Restaurant closes before preview or placement:** checkout rechecks
   `is_open` and rejects with `restaurant_closed`.
 - **Simulator process restarts:** transition due times remain in
-  `next_transition_at`; the in-process poller can process overdue rows after
-  it starts again. No separate worker guarantees progress while the backend
+  `next_transition_at`; the poller or the next order/history/event read catches
+  up overdue rows. No separate worker guarantees progress while the backend
   is stopped.
 
-Last verified: 2026-12-27; source commit
-`799e0e7620fb3d6aa90f03b7fec4d05289fa0584`; code Alembic head
-`92f6c0a04b1d`; configured database revision `e1b8c4f2a901`.
+Last verified: 2026-12-27; code Alembic head
+`c3d9a5e8b721`; configured database revision `e1b8c4f2a901`.

@@ -238,20 +238,32 @@ request and response schemas.
 
 | Area | Routes |
 | --- | --- |
-| Auth | `POST /auth/signup`, `POST /auth/login`, `GET /auth/profile`, `PATCH /auth/profile`, `GET /auth/profile/{user_id}` |
+| Auth | `POST /auth/signup`, `POST /auth/login`, `POST /auth/logout`, `GET /auth/profile`, `PATCH /auth/profile`, `GET /auth/profile/{user_id}`, `GET /auth/addresses`, `POST /auth/addresses`, `POST /auth/addresses/{address_id}/default`, `DELETE /auth/addresses/{address_id}` |
 | Catalog | `GET /catalog/search`, `GET /catalog/restaurants/{restaurant_id}/menu`, `GET /catalog/suggestions` |
 | Cart | `GET /cart`, `GET /cart/{cart_id}`, `POST /cart/items`, `PATCH /cart/items/{dish_id}`, `DELETE /cart/items/{dish_id}` |
-| Orders | `GET /orders`, `GET /orders/history`, `POST /orders/preview`, `POST /orders/place`, `POST /orders/{order_id}/cancel`, `GET /orders/{order_id}/confirmation`, `GET /orders/{order_id}/events` (SSE), `GET /orders/{order_id}` |
+| Orders | `GET /orders`, `GET /orders/history`, `POST /orders/preview`, `POST /orders/place`, `POST /orders/{order_id}/cancel`, `POST /orders/{order_id}/reorder`, `GET /orders/{order_id}/confirmation`, `GET /orders/{order_id}/events` (SSE), `GET /orders/{order_id}` |
 | Groups | `POST /groups`, `GET /groups/shared/{share_code}`, `POST /groups/shared/{share_code}/items`, `GET /groups/{group_id}`, `POST /groups/{group_id}/sync-cart` |
 | Agent | `GET /voice/history`, `DELETE /voice/history`, `POST /voice/chat`, `POST /voice/chat/stream` (SSE), `POST /voice/confirm/{thread_id}/stream` (SSE) |
 | Eval | `POST /api/eval/token` (only when enabled) |
 
+`POST /orders/{order_id}/reorder` copies an owned order's item quantities into
+the current cart using current catalog prices and the normal eligibility
+checks. It rejects a cart from another restaurant without partially adding
+the old order's items.
+
+Logout revokes only the presented bearer token. Saved addresses belong to the
+signed-in user; one address is the default and is mirrored in `users.address`
+for existing checkout flows. Group share-code reads remain public, but adding
+an item requires a bearer token and rechecks the contributor's diet, allergens,
+and restaurant availability. Moving a group into the host cart validates all
+items before replacing that cart.
+
 ## Data model
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for all 15 tables, actual PostgreSQL
-column types and nullability from `psql \d`, keys, foreign keys, and the ER
-diagram. The inspected database is the configured local/container PostgreSQL.
-TODO: verify the managed PostgreSQL provider used by the live deployment.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the 16-table model, existing
+PostgreSQL column details, migration-defined additions, keys, and the ER
+diagram. The latest account/group migration has a SQLite upgrade/downgrade
+regression test; the configured database was not migrated.
 
 ## Guardrails
 
@@ -341,7 +353,9 @@ re-probed because testing it would create a persistent user.
 - Dataset allergen fields cannot guarantee that a kitchen prevents peanut
   cross-contamination.
 - Delivery is simulated by the backend. No restaurant or courier integration
-  reports real delivery progress.
+  reports real delivery progress. The background poller and order reads
+  advance due transitions; while the backend is stopped, status waits for the
+  next read or poll after restart.
 - ETA is an estimate based on dish preparation time, straight-line distance,
   and configured average delivery speed.
 - The public evaluation-token endpoint has no caller authentication while
