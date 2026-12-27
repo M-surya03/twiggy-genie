@@ -46,6 +46,29 @@ function errorText(error) {
   return error instanceof Error ? error.message : "Something went wrong.";
 }
 
+function ComposerIcon({ name }) {
+  const paths = {
+    microphone: <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
+    stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
+    send: <><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></>,
+  };
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  );
+}
+
 function readRoute() {
   if (typeof window === "undefined") {
     return { view: "chat", groupCode: null };
@@ -489,14 +512,24 @@ function App() {
     );
   }
 
-  function handleRefreshPreview() {
-    const firstItem = cart?.items?.[0];
-    if (!firstItem) {
-      setReviewOpen(false);
+  async function handleRefreshPreview() {
+    if (!token || busy) {
       return;
     }
-    const name = firstItem.name_untrusted ?? firstItem.name ?? "dish";
-    sendMessage(null, `I want ${name}`);
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await apiRequest(
+        `/voice/refresh/${encodeURIComponent(threadIdRef.current)}`,
+        token,
+        { method: "POST" },
+      );
+      setPendingConfirmation(response.pending_confirmation);
+    } catch (requestError) {
+      setNotice(friendlyError(requestError));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function handleAddSuggestion(option) {
@@ -735,6 +768,38 @@ function App() {
     requestAnimationFrame(() => chatInputRef.current?.focus());
   }
 
+  async function handleDeleteConversation(conversation) {
+    const confirmed = window.confirm(
+      `Delete “${conversation.title}” from your chat history?`,
+    );
+    if (!confirmed || !token) {
+      return;
+    }
+    try {
+      await apiRequest(
+        `/voice/history?thread_id=${encodeURIComponent(conversation.thread_id)}`,
+        token,
+        { method: "DELETE" },
+      );
+      setChatHistoryRows((rows) =>
+        rows.filter((row) => row.thread_id !== conversation.thread_id),
+      );
+      if (threadIdRef.current === conversation.thread_id) {
+        handleNewChat();
+      }
+      setNotice("");
+      setSidebarOpen(false);
+    } catch (requestError) {
+      setNotice(friendlyError(requestError));
+    }
+  }
+
+  function handleShowSuggestions() {
+    navigate("/");
+    setLastOptions([]);
+    void loadContextualSuggestions(token, weatherMode, profile.city);
+  }
+
   function handleSelectThread(conversation) {
     threadIdRef.current = conversation.thread_id;
     setActiveThreadId(conversation.thread_id);
@@ -764,7 +829,8 @@ function App() {
         onNewChat={handleNewChat}
         onSelectThread={handleSelectThread}
         onNavigate={navigate}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onShowSuggestions={handleShowSuggestions}
+        onDeleteThread={handleDeleteConversation}
         onSignOut={signOut}
       />
       <div className="agent-shell">
@@ -956,7 +1022,7 @@ function App() {
                 aria-label={listening ? "Stop listening" : "Start voice input"}
                 title={listening ? "Stop listening" : "Voice input"}
               >
-                <span aria-hidden="true">{listening ? "⏹️" : "🎤"}</span>
+                <ComposerIcon name={listening ? "stop" : "microphone"} />
               </button>
               <button
                 type="submit"
@@ -965,7 +1031,7 @@ function App() {
                 aria-label="Send message"
                 title="Send message"
               >
-                <span aria-hidden="true">{busy ? "⏳" : "➤"}</span>
+                {busy ? "…" : <ComposerIcon name="send" />}
               </button>
             </form>
           </div>

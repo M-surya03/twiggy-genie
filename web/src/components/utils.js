@@ -233,8 +233,11 @@ export function friendlyError(error, context = {}) {
     }
     return "This order is over your budget. Remove an item or raise the budget.";
   }
+  if (lower.includes("does not match") || lower.includes("mismatch")) {
+    return "This preview changed. Refresh it before placing the order.";
+  }
   if (lower.includes("expired") || lower.includes("confirmation")) {
-    return "This preview has expired. Review again.";
+    return "This preview has expired. Refresh it before placing the order.";
   }
   if (
     lower.includes("can't reach the twiggy server") ||

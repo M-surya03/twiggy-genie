@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dedupeClarifyingMessages } from "./utils.js";
+import { dedupeClarifyingMessages, friendlyError } from "./utils.js";
 
 test("keeps a repeated assistant question when the user has replied", () => {
   const question = { role: "assistant", content: "What kind of food?" };
@@ -17,5 +17,12 @@ test("removes duplicate assistant questions without an intervening user turn", (
   assert.deepEqual(
     dedupeClarifyingMessages([question, question]),
     [question],
+  );
+});
+
+test("confirmation mismatch tells the user to refresh the preview", () => {
+  assert.equal(
+    friendlyError(new Error("Confirmation does not match the current preview.")),
+    "This preview changed. Refresh it before placing the order.",
   );
 });

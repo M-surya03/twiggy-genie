@@ -11,10 +11,13 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from fastapi.responses import StreamingResponse
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
 
 from twiggy.agent.graph import agent_graph
+from twiggy.agent.nodes import pending_confirmation_action
 from twiggy.auth import get_current_user
 from twiggy.db import SessionLocal, get_db
+from twiggy.geo import city_coordinates
 from twiggy.guardrails import has_posted_password
 from twiggy.models import User
 from twiggy.services.history import (
@@ -22,6 +25,7 @@ from twiggy.services.history import (
     list_conversation_history,
     record_conversation_message,
 )
+from twiggy.services.orders import preview_order
 from twiggy.settings import settings
 
 router = APIRouter(prefix="/voice", tags=["agent"])
@@ -121,18 +125,54 @@ async def _prepare_chat(
     snapshot = await agent_graph.aget_state(config)
     pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
     if pending:
+        pending_id = pending.get("confirmation_id")
+        if not isinstance(pending_id, str) or not pending_id.strip():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The saved preview is no longer valid. Request a fresh preview.",
+            )
         confirmation_id = payload.confirmation_id
         if confirmation_id is None:
             match = re.search(r"\b([A-Za-z0-9_-]{43})\b", payload.message)
             if match:
                 confirmation_id = match.group(1)
-        graph_input: dict[str, Any] | Command = Command(
-            update={"profile": _profile_for(current_user)},
-            resume={
-                "message": payload.message,
-                "confirmation_id": confirmation_id,
-            },
-        )
+        action = pending_confirmation_action(payload.message)
+        if action == "yes":
+            if confirmation_id is not None and confirmation_id != pending_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="This confirmation does not match the current preview. Refresh the preview.",
+                )
+            graph_input: dict[str, Any] | Command = Command(
+                update={"profile": _profile_for(current_user)},
+                resume={
+                    "message": payload.message,
+                    "confirmation_id": pending_id,
+                },
+            )
+        elif action in {"no", "edit"}:
+            graph_input = Command(
+                update={"profile": _profile_for(current_user)},
+                resume={
+                    "message": payload.message,
+                    "confirmation_id": pending_id,
+                },
+            )
+        else:
+            await agent_graph.ainvoke(
+                Command(
+                    resume={
+                        "message": "no",
+                        "confirmation_id": pending_id,
+                    },
+                ),
+                config=config,
+                context=context,
+            )
+            graph_input = {
+                "profile": _profile_for(current_user),
+                "user_message": payload.message,
+            }
     else:
         graph_input = {
             "profile": _profile_for(current_user),
@@ -249,10 +289,10 @@ def _persist_turn_messages(
 @router.get("/history")
 def read_chat_history(
     thread_id: str | None = None,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[dict[str, Any]]:
-    with SessionLocal() as db:
-        return list_conversation_history(db, current_user.id, thread_id=thread_id)
+    return list_conversation_history(db, current_user.id, thread_id=thread_id)
 
 
 @router.get("/state/{thread_id}")
@@ -269,13 +309,63 @@ async def read_thread_state(
     }
 
 
+@router.post("/refresh/{thread_id}")
+async def refresh_thread_preview(
+    thread_id: str = Path(min_length=1, max_length=64),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    config = _thread_config(current_user.id, thread_id)
+    snapshot = await agent_graph.aget_state(config)
+    pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
+    if not isinstance(pending, dict):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="There is no current preview to refresh. Request a new order preview.",
+        )
+
+    budget_limit = pending.get("budget_limit")
+    if budget_limit is not None and (
+        isinstance(budget_limit, bool)
+        or not isinstance(budget_limit, int)
+        or budget_limit <= 0
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The saved preview has invalid budget details. Request a new preview.",
+        )
+
+    user_lat, user_lng = city_coordinates(current_user.city)
+    refreshed = preview_order(
+        db,
+        current_user,
+        user_lat,
+        user_lng,
+        budget_limit=budget_limit,
+    )
+    expires_at = refreshed["expires_at"]
+    updated_pending = {
+        **pending,
+        "confirmation_id": refreshed["confirmation_id"],
+        "total": refreshed["total"],
+        "eta_minutes": refreshed["eta_minutes"],
+        "expires_at": expires_at.isoformat(),
+        "requires_reconfirmation": refreshed["requires_second_confirmation"],
+    }
+    await agent_graph.aupdate_state(
+        config,
+        {"pending_confirmation": updated_pending},
+    )
+    return {"pending_confirmation": updated_pending}
+
+
 @router.delete("/history")
 def delete_chat_history(
     thread_id: str | None = None,
+    db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict[str, int]:
-    with SessionLocal() as db:
-        deleted = clear_conversation_history(db, current_user.id, thread_id=thread_id)
+    deleted = clear_conversation_history(db, current_user.id, thread_id=thread_id)
     return {"deleted": deleted}
 
 

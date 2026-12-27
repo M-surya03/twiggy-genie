@@ -4,7 +4,7 @@ import logging
 import re
 from contextlib import asynccontextmanager
 from collections.abc import Awaitable, Callable
-from typing import Any, AsyncGenerator, TypedDict
+from typing import Any, AsyncGenerator, Literal, TypedDict
 from uuid import uuid4
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -785,6 +785,19 @@ def _is_edit_request(response: object) -> bool:
     return isinstance(message, str) and bool(
         re.search(r"\b(?:make it|less spicy|milder|swap|change)\b", message, re.I)
     )
+
+
+def pending_confirmation_action(
+    message: str,
+) -> Literal["yes", "no", "edit", "new"]:
+    response = {"message": message}
+    if _YES_PATTERN.fullmatch(message) is not None:
+        return "yes"
+    if _is_explicit_no(response):
+        return "no"
+    if _is_edit_request(response):
+        return "edit"
+    return "new"
 
 
 def _is_generic_change_request(response: object) -> bool:

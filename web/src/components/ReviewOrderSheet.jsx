@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { canPlaceOrder, formatEta, isPreviewExpired, itemName, money } from "./utils.js";
 
 export default function ReviewOrderSheet({
@@ -12,6 +12,9 @@ export default function ReviewOrderSheet({
   onPlaceOrder,
 }) {
   const [reconfirmChecked, setReconfirmChecked] = useState(false);
+  useEffect(() => {
+    setReconfirmChecked(false);
+  }, [open, pendingConfirmation?.confirmation_id]);
 
   if (!open) {
     return null;
