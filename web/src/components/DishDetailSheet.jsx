@@ -1,6 +1,6 @@
 import { money } from "./utils.js";
 
-export default function DishDetailSheet({ dish, onClose, onAdd, busy }) {
+export default function DishDetailSheet({ dish, onClose, onFind, busy }) {
   if (!dish) {
     return null;
   }
@@ -49,11 +49,11 @@ export default function DishDetailSheet({ dish, onClose, onAdd, busy }) {
             className="btn btn-primary"
             disabled={busy}
             onClick={() => {
-              onAdd(dish);
+              onFind(dish);
               onClose();
             }}
           >
-            Add to plate
+            Find this dish
           </button>
         </div>
       </div>

@@ -181,7 +181,16 @@ describe("Twiggy Genie UI utilities & styles", () => {
     assert.match(suggestionRow, /\{index \+ 1\}/);
     assert.doesNotMatch(suggestionRow, />Add<\/button>/);
     assert.match(app, /const visibleSuggestions = lastOptions;/);
+    assert.match(app, /onFind=\{handleFindSuggestion\}/);
+    assert.doesNotMatch(app, /handleAddSuggestion/);
     assert.doesNotMatch(suggestionsPage, />Add<\/button>/);
+    assert.doesNotMatch(
+      fs.readFileSync(
+        path.resolve(webRoot, "src/components/DishDetailSheet.jsx"),
+        "utf8",
+      ),
+      /Add to plate|onAdd/,
+    );
     assert.match(suggestionsPage, /Find this dish/);
   });
 

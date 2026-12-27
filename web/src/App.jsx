@@ -1153,7 +1153,7 @@ function App() {
         dish={selectedDish}
         busy={busy}
         onClose={() => setSelectedDish(null)}
-        onAdd={handleAddSuggestion}
+        onFind={handleFindSuggestion}
       />
       </div>
     </div>
