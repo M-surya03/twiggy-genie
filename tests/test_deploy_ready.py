@@ -32,6 +32,7 @@ def test_settings_reads_port_and_cors_origins_and_blocks_prod_wildcard(
 
     cfg = Settings()
     assert cfg.port == 9090
+    assert cfg.mcp_endpoint == "http://127.0.0.1:9090/mcp"
     assert cfg.cors_origins_list == [
         "https://app.example.com",
         "https://admin.example.com",

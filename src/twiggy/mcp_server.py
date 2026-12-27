@@ -7,6 +7,7 @@ from typing import Any, Callable, NoReturn, TypeVar
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
@@ -561,5 +562,7 @@ def create_mcp_app() -> Starlette:
     return mcp_server.streamable_http_app(
         streamable_http_path="/",
         json_response=True,
-        host="localhost",
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=False,
+        ),
     )

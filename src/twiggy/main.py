@@ -8,7 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
-from starlette.routing import Mount
+from starlette.routing import Mount, Route
+from starlette.types import Receive, Scope, Send
 
 from twiggy.db import get_db
 from twiggy.settings import settings
@@ -83,6 +84,17 @@ async def handle_service_error(_: Request, error: ServiceError) -> JSONResponse:
     )
 
 
+class _MCPDirectEndpoint:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        child_scope = dict(scope)
+        root_path = scope.get("root_path", "")
+        child_scope["app_root_path"] = scope.get("app_root_path", root_path)
+        child_scope["root_path"] = f"{root_path}/mcp"
+        child_scope["path"] = f"{root_path}/mcp/"
+        child_scope["raw_path"] = b"/mcp/"
+        await mcp_mount.app(child_scope, receive, send)
+
+
 app.include_router(auth_router)
 app.include_router(cart_router)
 app.include_router(catalog_router)
@@ -91,6 +103,9 @@ app.include_router(group_router)
 app.include_router(voice_router)
 app.include_router(eval_router)
 mcp_mount = Mount(path="/mcp", app=create_mcp_app())
+app.router.routes.append(
+    Route("/mcp", endpoint=_MCPDirectEndpoint(), methods=None, include_in_schema=False)
+)
 app.router.routes.append(mcp_mount)
 
 

@@ -303,3 +303,43 @@ def test_mcp_uses_authenticated_user_for_owned_resources(
     assert "order_not_found" in tracked["content"][0]["text"]
     assert cancelled["isError"] is True
     assert "order_not_found" in cancelled["content"][0]["text"]
+
+
+def test_mcp_post_without_trailing_slash_returns_200_and_requires_auth(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    _use_test_database(monkeypatch, db_session)
+    token = _create_user(client, "mcp-noslash@example.test")
+    payload = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": LATEST_PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "twiggy-tests", "version": "1.0"},
+        },
+    }
+
+    unauth = client.post(
+        "http://localhost:8000/mcp",
+        headers={"Accept": "application/json, text/event-stream"},
+        json=payload,
+        follow_redirects=False,
+    )
+    assert unauth.status_code == 401
+
+    authed = client.post(
+        "http://localhost:8000/mcp",
+        headers={
+            **_headers(token),
+            "Accept": "application/json, text/event-stream",
+        },
+        json=payload,
+        follow_redirects=False,
+    )
+    assert authed.status_code == 200
+    assert "mcp-session-id" in authed.headers
+    assert "protocolVersion" in authed.json()["result"]

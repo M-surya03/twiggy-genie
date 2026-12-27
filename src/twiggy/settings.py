@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     port: int = 8000
     app_env: str = "development"
     groq_api_key: SecretStr | None = None
-    mcp_endpoint: str = "http://localhost:8000/mcp"
+    mcp_endpoint: str = ""
     enable_eval_endpoint: bool = False
     cors_allowed_origins: str = Field(
         default=(
@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     @classmethod
     def _ensure_ssl_for_remote_db(cls, value: str) -> str:
         return normalize_database_url(value)
+
+    def model_post_init(self, __context: object) -> None:
+        if not self.mcp_endpoint.strip():
+            self.mcp_endpoint = f"http://127.0.0.1:{self.port}/mcp"
 
     @property
     def cors_origins_list(self) -> list[str]:
