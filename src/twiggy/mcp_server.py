@@ -17,7 +17,7 @@ from starlette.applications import Starlette
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from twiggy.auth import resolve_bearer_token
-from twiggy.guardrails import DATASET_ALLERGENS
+from twiggy.guardrails import DATASET_ALLERGENS, sanitise_for_model
 from twiggy.db import SessionLocal
 from twiggy.models import User
 from twiggy.services.cart import add_to_cart, view_cart
@@ -192,12 +192,26 @@ class ViewCartOutput(_CartOutput):
     pass
 
 
+class PreviewLineItemOutput(_OutputModel):
+    dish_id: str
+    dish_name_untrusted: str
+    restaurant_name_untrusted: str
+    quantity: int
+    unit_price: int
+    line_total: int
+    additional_allergens: list[str]
+
+
 class PreviewOrderOutput(_OutputModel):
     confirmation_id: str
+    items: list[PreviewLineItemOutput]
+    subtotal: int
+    delivery_fee: int
     total: int
     eta_minutes: int
     expires_at: datetime
     requires_reconfirmation: bool
+    preview_text: str
 
 
 class PlaceOrderOutput(_OutputModel):
@@ -290,7 +304,7 @@ def _restaurant_output(data: dict[str, Any]) -> RestaurantOutput:
         name_untrusted=data["name"],
         city_untrusted=data["city"],
         cuisine_untrusted=data["cuisine"],
-        description_untrusted=data["description"],
+        description_untrusted=sanitise_for_model(data),
         lat=data["lat"],
         lng=data["lng"],
         rating=data["rating"],
@@ -469,10 +483,14 @@ def preview_order_tool(input: PreviewOrderInput, ctx: Context) -> PreviewOrderOu
         )
     return PreviewOrderOutput(
         confirmation_id=confirmation_id,
+        items=[PreviewLineItemOutput.model_validate(item) for item in data["items"]],
+        subtotal=data["subtotal"],
+        delivery_fee=data["delivery_fee"],
         total=data["total"],
         eta_minutes=data["eta_minutes"],
         expires_at=expires_at.isoformat() if hasattr(expires_at, "isoformat") else str(expires_at),
         requires_reconfirmation=bool(data["requires_second_confirmation"]),
+        preview_text=data["preview_text"],
     )
 
 

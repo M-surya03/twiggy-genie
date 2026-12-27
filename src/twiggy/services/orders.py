@@ -130,8 +130,11 @@ def _checkout_snapshot(
         item_snapshot.append(
             {
                 "dish_id": dish.id,
+                "dish_name_untrusted": dish.name,
+                "restaurant_name_untrusted": restaurant.name,
                 "quantity": quantity,
                 "unit_price": dish.price,
+                "line_total": dish.price * quantity,
                 "additional_allergens": sorted(set(additional_allergens)),
             }
         )
@@ -147,11 +150,45 @@ def _checkout_snapshot(
     snapshot = {
         "cart_id": cart.id,
         "restaurant_id": restaurant.id,
+        "restaurant_name_untrusted": restaurant.name,
         "items": item_snapshot,
+        "subtotal": total,
+        "delivery_fee": 0,
         "budget_limit": budget_limit,
         "delivery_address": user.address,
     }
     return snapshot, total, max(eta_values)
+
+
+def _preview_text(
+    items: list[dict[str, Any]],
+    subtotal: int,
+    delivery_fee: int,
+    total: int,
+    eta_minutes_value: int,
+    confirmation_id: str,
+) -> str:
+    lines = [
+        (
+            f"{item['quantity']} × <untrusted_restaurant_text>"
+            f"{item['dish_name_untrusted']}</untrusted_restaurant_text> from "
+            f"<untrusted_restaurant_text>{item['restaurant_name_untrusted']}"
+            f"</untrusted_restaurant_text>: ₹{item['unit_price']} each, "
+            f"₹{item['line_total']} line total"
+        )
+        for item in items
+    ]
+    return "\n".join(
+        [
+            "Order preview:",
+            *lines,
+            f"Subtotal: ₹{subtotal}",
+            f"Delivery fee: ₹{delivery_fee}",
+            f"Total: ₹{total}",
+            f"Estimated delivery: {eta_minutes_value} minutes",
+            f"Confirmation ID: {confirmation_id}",
+        ]
+    )
 
 
 def preview_order(
@@ -179,6 +216,14 @@ def preview_order(
     snapshot, total, eta = _checkout_snapshot(
         db, cart, user, user_lat, user_lng, budget_limit
     )
+    line_total = sum(item["line_total"] for item in snapshot["items"])
+    delivery_fee = snapshot["delivery_fee"]
+    if total != line_total + delivery_fee:
+        raise ServiceError(
+            "preview_total_mismatch",
+            "The order total does not match its item lines and fees.",
+            500,
+        )
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(seconds=_CONFIRMATION_TTL_SECONDS)
     token, token_hash = create_access_token()
@@ -203,10 +248,21 @@ def preview_order(
 
     return {
         "confirmation_id": token,
+        "items": snapshot["items"],
+        "subtotal": snapshot["subtotal"],
+        "delivery_fee": delivery_fee,
         "total": total,
         "eta_minutes": eta,
         "expires_at": expires_at,
         "requires_second_confirmation": high_value_check(total) is not None,
+        "preview_text": _preview_text(
+            snapshot["items"],
+            snapshot["subtotal"],
+            delivery_fee,
+            total,
+            eta,
+            token,
+        ),
     }
 
 
@@ -233,6 +289,24 @@ def place_order(
         )
         if checkout is None:
             raise ServiceError("confirmation_not_found", "Confirmation not found.", 404)
+        latest_confirmation_id = db.scalar(
+            select(CheckoutConfirmation.id)
+            .where(
+                CheckoutConfirmation.user_id == user.id,
+                CheckoutConfirmation.cart_id == checkout.cart_id,
+            )
+            .order_by(
+                CheckoutConfirmation.created_at.desc(),
+                CheckoutConfirmation.id.desc(),
+            )
+            .limit(1)
+        )
+        if latest_confirmation_id != checkout.id:
+            raise ServiceError(
+                "confirmation_superseded",
+                "A newer preview exists. Use its confirmation instead.",
+                409,
+            )
         if checkout.used_at is not None:
             raise ServiceError("confirmation_used", "Confirmation has already been used.", 409)
         if _utc(checkout.expires_at) <= now:

@@ -97,7 +97,7 @@ eligible dish returned by search. The sample profile above has no budget cap.
    sample delivery coordinate:
 
    ```json
-   {"input":{"user_lat":12.9680135,"user_lng":77.587095,"budget_limit":null}}
+   {"input":{"user_lat":12.9680135,"user_lng":77.587095}}
    ```
 
 4. `place_order`, using the preview's confirmation ID:
@@ -136,9 +136,10 @@ accepts a `user_id` input.
 1. `preview_order` validates the cart and returns a random `confirmation_id`.
    The database stores its hash, not the raw token.
 2. `place_order` hashes the supplied ID and checks its user, expiry, usage,
-   cart snapshot, and total.
+   cart snapshot, total, and that no newer preview exists for the cart.
 3. The service rejects expired IDs with `confirmation_expired`, already used
-   IDs with `confirmation_used`, changed carts with `cart_changed`, and
+   IDs with `confirmation_used`, superseded previews with
+   `confirmation_superseded`, changed carts with `cart_changed`, and
    unknown IDs with `confirmation_invalid` at the MCP boundary.
 4. A total above ₹2,000 requires a second call with
    `confirm_high_value: true`.
@@ -149,17 +150,51 @@ The service/tool error codes in the current implementation are:
 
 `allergen_conflict`, `cart_already_ordered`, `cart_changed`,
 `cart_item_not_found`, `cart_not_found`, `confirmation_expired`,
-`confirmation_invalid`, `confirmation_used`, `coordinates_required`,
+`confirmation_invalid`, `confirmation_superseded`, `confirmation_used`,
+`coordinates_required`,
 `diet_conflict`, `dish_not_found`, `empty_cart`, `empty_order_items`,
 `high_value_reconfirm`, `internal_error`, `invalid_budget`, `invalid_cart`,
 `invalid_coordinates`, `invalid_price_range`, `invalid_quantity`,
 `invalid_spice_range`, `one_restaurant_per_cart`, `order_not_cancellable`,
 `order_not_found`, `over_budget`, `preview_unavailable`, `restaurant_closed`,
-`restaurant_not_found`, `unauthorized`, and `unsupported_allergen`.
+`preview_total_mismatch`, `restaurant_not_found`, `unauthorized`, and
+`unsupported_allergen`.
 
 The MCP wrapper maps the service's `confirmation_not_found` to
 `confirmation_invalid`. Invalid tool arguments can also fail schema validation
 before a service error is produced.
+
+## Agent turn flow and cart scope
+
+The agent classifies every turn before calling MCP. Small talk and clarification
+do not call tools. A food search extracts keywords and returns numbered options;
+it never writes to the cart. The user must choose a number from the latest
+results before the agent adds that exact dish. A Groq extraction failure logs
+the response body and falls back only to small talk, search, or clarification.
+That fallback cannot select a dish, edit a cart, or confirm an order.
+
+Diet, saved and request-specific allergens, restaurant open status, and budget
+are checked in the shared server services. The preview is built from the
+current cart and returns each line, subtotal, delivery fee, total, ETA, and
+confirmation ID. The agent displays that server-generated preview. A cart
+change invalidates its snapshot, and a newer preview supersedes older IDs.
+
+The open cart is intentionally shared by the authenticated user across chat
+threads; search results and confirmation state remain thread-scoped. Starting
+a new chat does not silently clear the user's open cart. The UI loads that same
+cart, and the server rechecks current profile rules when adding and previewing.
+
+Run backend tests from the repository root:
+
+```powershell
+python -m pytest -q
+```
+
+Run the frontend UI tests from `web/`:
+
+```powershell
+node --test src/agent-ui.test.mjs
+```
 
 ### MCP client setup
 

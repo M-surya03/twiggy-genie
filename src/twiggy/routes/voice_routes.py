@@ -336,21 +336,28 @@ async def refresh_thread_preview(
         )
 
     user_lat, user_lng = city_coordinates(current_user.city)
+    preview_options = {}
+    if budget_limit is not None:
+        preview_options["budget_limit"] = budget_limit
     refreshed = preview_order(
         db,
         current_user,
         user_lat,
         user_lng,
-        budget_limit=budget_limit,
+        **preview_options,
     )
     expires_at = refreshed["expires_at"]
     updated_pending = {
         **pending,
         "confirmation_id": refreshed["confirmation_id"],
+        "items": refreshed["items"],
+        "subtotal": refreshed["subtotal"],
+        "delivery_fee": refreshed["delivery_fee"],
         "total": refreshed["total"],
         "eta_minutes": refreshed["eta_minutes"],
         "expires_at": expires_at.isoformat(),
         "requires_reconfirmation": refreshed["requires_second_confirmation"],
+        "preview_text": refreshed["preview_text"],
     }
     await agent_graph.aupdate_state(
         config,

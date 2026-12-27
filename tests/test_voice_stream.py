@@ -334,10 +334,24 @@ def test_refresh_preview_updates_pending_confirmation_without_cart_mutation(
         )
         return {
             "confirmation_id": "d" * 43,
+            "items": [
+                {
+                    "dish_id": "D0001",
+                    "dish_name_untrusted": "Chicken Biryani",
+                    "restaurant_name_untrusted": "Test Restaurant",
+                    "quantity": 1,
+                    "unit_price": 912,
+                    "line_total": 912,
+                    "additional_allergens": [],
+                }
+            ],
+            "subtotal": 912,
+            "delivery_fee": 0,
             "total": 912,
             "eta_minutes": 34,
             "expires_at": datetime(2099, 12, 31, tzinfo=timezone.utc),
             "requires_second_confirmation": False,
+            "preview_text": "Order preview: Chicken Biryani, total ₹912.",
         }
 
     monkeypatch.setattr(voice_routes, "preview_order", fake_preview)
@@ -351,6 +365,10 @@ def test_refresh_preview_updates_pending_confirmation_without_cart_mutation(
     assert response.status_code == 200
     refreshed = response.json()["pending_confirmation"]
     assert refreshed["confirmation_id"] == "d" * 43
+    assert refreshed["items"][0]["dish_name_untrusted"] == "Chicken Biryani"
+    assert refreshed["subtotal"] == 912
+    assert refreshed["delivery_fee"] == 0
+    assert refreshed["preview_text"] == "Order preview: Chicken Biryani, total ₹912."
     assert refreshed["requires_reconfirmation"] is False
     assert refreshed["dish_name_untrusted"] == "Chicken Biryani"
     assert graph.updates[0]["pending_confirmation"]["confirmation_id"] == "d" * 43

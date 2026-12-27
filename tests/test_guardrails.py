@@ -69,6 +69,16 @@ def test_allergen_rules(
     assert (result.code if result else None) == expected_code
 
 
+def test_additional_request_allergens_are_checked_in_addition_to_profile() -> None:
+    dish = {"allergens": ["peanut"]}
+    profile = {"allergens": ["dairy"]}
+
+    violation = allergen_check(dish, profile, ["peanut"])
+
+    assert violation is not None
+    assert violation.code == "allergen_conflict"
+
+
 @pytest.mark.parametrize(
     ("is_open", "expected_code"),
     [(True, None), (False, "restaurant_closed"), ("false", "restaurant_closed")],

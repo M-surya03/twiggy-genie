@@ -2,10 +2,12 @@ import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 import twiggy.routes.order_routes as order_routes
+import twiggy.services.orders as order_service
 from twiggy.models import (
     CheckoutConfirmation,
     Dish,
@@ -13,7 +15,9 @@ from twiggy.models import (
     Order,
     OrderEvent,
     Restaurant,
+    User,
 )
+from twiggy.services.errors import ServiceError
 from twiggy.simulator import advance_orders
 
 
@@ -288,6 +292,155 @@ def test_place_rejects_cart_changed_after_preview(client, db_session: Session) -
     assert placed.status_code == 409
     assert placed.json()["code"] == "cart_changed"
     assert db_session.scalar(select(Order).where(Order.user_id == 1)) is None
+
+
+def test_cart_change_invalidates_preview_even_if_contents_are_restored(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+
+    changed = client.patch(
+        "/cart/items/D9001",
+        headers=auth(token),
+        json={"quantity": 2},
+    )
+    restored = client.patch(
+        "/cart/items/D9001",
+        headers=auth(token),
+        json={"quantity": 1},
+    )
+    stale = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview["confirmation_id"]},
+    )
+
+    assert changed.status_code == restored.status_code == 200
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "cart_changed"
+    assert db_session.scalar(select(Order).where(Order.user_id == 1)) is None
+
+
+def test_repeated_cart_adds_merge_and_preview_lines_match_total(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+
+    first = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001", "quantity": 1},
+    )
+    second = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001", "quantity": 1},
+    )
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+
+    assert first.status_code == second.status_code == 201
+    cart = second.json()
+    assert len(cart["items"]) == 1
+    assert cart["items"][0]["quantity"] == 2
+    assert cart["items"][0]["line_total"] == 600
+    assert preview.status_code == 200
+    data = preview.json()
+    assert data["subtotal"] == 600
+    assert data["delivery_fee"] == 0
+    assert data["total"] == sum(item["line_total"] for item in data["items"]) + data[
+        "delivery_fee"
+    ]
+    assert data["items"][0]["quantity"] == 2
+    assert data["items"][0]["line_total"] == 600
+    assert "Dish D9001" in data["preview_text"]
+    assert "2 × <untrusted_restaurant_text>" in data["preview_text"]
+    assert data["confirmation_id"] in data["preview_text"]
+
+
+def test_preview_rejects_inconsistent_server_total(
+    client,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    token = create_user(client)
+    user = db_session.scalar(select(User).where(User.email == "buyer@example.test"))
+    assert user is not None
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+    added = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001"},
+    )
+    assert added.status_code == 201
+
+    original_snapshot = order_service._checkout_snapshot
+
+    def inconsistent_snapshot(*args, **kwargs):
+        snapshot, subtotal, eta = original_snapshot(*args, **kwargs)
+        return snapshot, subtotal + 1, eta
+
+    monkeypatch.setattr(order_service, "_checkout_snapshot", inconsistent_snapshot)
+    with pytest.raises(ServiceError) as error:
+        order_service.preview_order(db_session, user, 13, 77)
+
+    assert error.value.code == "preview_total_mismatch"
+
+
+def test_only_latest_preview_for_cart_can_be_placed(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview_one = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+    preview_two = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+
+    stale = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview_one["confirmation_id"]},
+    )
+
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "confirmation_superseded"
+    assert db_session.scalar(select(Order).where(Order.user_id == 1)) is None
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview_two["confirmation_id"]},
+    )
+    assert placed.status_code == 201
 
 
 def test_order_event_stream_replays_and_resumes_owned_status_events(

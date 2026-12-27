@@ -9,7 +9,7 @@ from twiggy.guardrails import (
     diet_check,
     restaurant_open_check,
 )
-from twiggy.models import Cart, Dish, Restaurant, User
+from twiggy.models import Cart, CheckoutConfirmation, Dish, Restaurant, User
 from twiggy.services.errors import ServiceError
 
 
@@ -24,6 +24,19 @@ def _owned_cart(db: Session, user_id: int, *, lock: bool = False) -> Cart | None
     if lock:
         statement = statement.with_for_update()
     return db.scalar(statement)
+
+
+def _invalidate_cart_previews(db: Session, cart_id: int) -> None:
+    confirmations = db.scalars(
+        select(CheckoutConfirmation)
+        .where(
+            CheckoutConfirmation.cart_id == cart_id,
+            CheckoutConfirmation.used_at.is_(None),
+        )
+        .with_for_update()
+    ).all()
+    for confirmation in confirmations:
+        confirmation.snapshot_hash = "0" * 64
 
 
 def _dish_and_restaurant(
@@ -188,6 +201,7 @@ def add_to_cart(
             )
         cart.restaurant_id = restaurant.id
         cart.items = updated_items
+        _invalidate_cart_previews(db, cart.id)
         db.flush()
     db.commit()
     return view_cart(db, user.id)
@@ -224,6 +238,7 @@ def update_cart_item(
             raise ServiceError("cart_item_not_found", "Cart item not found.", 404)
         existing["quantity"] = quantity
         cart.items = updated_items
+        _invalidate_cart_previews(db, cart.id)
         db.flush()
     db.commit()
     return view_cart(db, user.id)
@@ -242,6 +257,7 @@ def remove_from_cart(db: Session, user_id: int, dish_id: str) -> dict[str, Any]:
         cart.items = updated_items
         if not updated_items:
             cart.restaurant_id = None
+        _invalidate_cart_previews(db, cart.id)
         db.flush()
     db.commit()
     return view_cart(db, user_id)
