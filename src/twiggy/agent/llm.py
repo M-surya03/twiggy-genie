@@ -10,11 +10,12 @@ from twiggy.settings import settings
 
 
 IntentType = Literal[
-    "show_menu",
+    "smalltalk",
     "search",
     "select_dish",
     "edit_cart",
     "confirm",
+    "decline",
     "clarify",
 ]
 
@@ -25,6 +26,8 @@ class IntentExtraction(BaseModel):
     intent: IntentType = "search"
     language: Literal["en", "hinglish"] = "en"
     query_keywords: list[str] = Field(default_factory=list)
+    selection_index: int | None = Field(default=None, ge=1, le=5)
+    show_menu: bool = False
     veg_filter: bool | None = None
     city: str | None = Field(default=None, max_length=80)
     cuisine: str | None = Field(default=None, max_length=80)
@@ -45,6 +48,8 @@ class IntentExtraction(BaseModel):
         return {
             "intent": self.intent,
             "query_keywords": list(self.query_keywords),
+            "selection_index": self.selection_index,
+            "show_menu": self.show_menu,
             "veg_filter": self.veg_filter,
             "quantity": self.quantity,
             "constraints": {
@@ -83,6 +88,16 @@ def get_intent_model(model_name: str | None = None) -> ChatGroq:
         model=configured_model,
         api_key=settings.groq_api_key.get_secret_value(), # type: ignore
         temperature=0,
+    )
+
+
+def build_intent_extractor(model: ChatGroq | None = None) -> Any:
+    """Build the Groq-compatible strict JSON Schema intent extractor."""
+    intent_model = model or get_intent_model()
+    return intent_model.with_structured_output(
+        IntentExtraction,
+        method="json_schema",
+        strict=True,
     )
 
 

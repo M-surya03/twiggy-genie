@@ -4,19 +4,22 @@ from typing import Any
 from uuid import uuid4
 
 import httpx2
+from langchain_groq import ChatGroq
 from fastapi.testclient import TestClient
 from langgraph.types import Command
+from pydantic import SecretStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.applications import Starlette
 from starlette.routing import Mount
 
 from twiggy.agent.llm import IntentExtraction
+from twiggy.agent import llm as llm_module
 import twiggy.mcp_server as mcp_module
 from twiggy.agent.graph import create_agent_graph
 from twiggy.auth import create_access_token, hash_password
 from twiggy.mcp_server import MCPBearerMiddleware, create_mcp_app
-from twiggy.models import AccessToken, Dish, Order, Restaurant, User
+from twiggy.models import AccessToken, Cart, Dish, Order, Restaurant, User
 from twiggy.seed import seed_catalog
 
 
@@ -24,6 +27,26 @@ def test_intent_model_normalizes_null_allergen_lists() -> None:
     intent = IntentExtraction.model_validate({"additional_allergens": None})
 
     assert intent.additional_allergens == []
+
+
+def test_groq_intent_request_uses_supported_strict_json_schema() -> None:
+    build_request = getattr(llm_module, "build_intent_extractor", None)
+    assert callable(build_request)
+
+    model = ChatGroq(
+        model="openai/gpt-oss-120b",
+        api_key="test-key-not-used",
+        temperature=0,
+        max_tokens=512,
+    )
+    request = build_request(model)
+    payload = request.steps[0].kwargs
+
+    assert model.model_name == "openai/gpt-oss-120b"
+    assert payload["response_format"]["type"] == "json_schema"
+    assert payload["response_format"]["json_schema"]["strict"] is True
+    assert payload["response_format"]["json_schema"]["schema"]["additionalProperties"] is False
+    assert "tools" not in payload
 
 
 def test_voice_chat_rejects_anonymous_requests(client: TestClient) -> None:
@@ -239,7 +262,7 @@ def test_agent_mcp_order_waits_for_matching_confirmation(
                     "mcp_http_client": http_client,
                     "use_llm": False,
                 }
-                initial = await graph.ainvoke(
+                await graph.ainvoke(
                     {
                         "user_message": (
                             "order something spicy under 300 that arrives in 30 minutes, "
@@ -247,6 +270,11 @@ def test_agent_mcp_order_waits_for_matching_confirmation(
                         ),
                         "profile": profile,
                     },
+                    config=config,
+                    context=context,
+                )
+                initial = await graph.ainvoke(
+                    {"user_message": "1"},
                     config=config,
                     context=context,
                 )
@@ -280,7 +308,7 @@ def test_agent_mcp_order_waits_for_matching_confirmation(
                         "thread_id": f"agent-user-{confirmed_user.id}-confirmed"
                     }
                 }
-                preview = await graph.ainvoke(
+                await graph.ainvoke(
                     {
                         "user_message": (
                             "order something spicy under 300 that arrives in 30 minutes, "
@@ -288,6 +316,11 @@ def test_agent_mcp_order_waits_for_matching_confirmation(
                         ),
                         "profile": confirmed_profile,
                     },
+                    config=new_thread,
+                    context=confirmed_context,
+                )
+                preview = await graph.ainvoke(
+                    {"user_message": "1"},
                     config=new_thread,
                     context=confirmed_context,
                 )
@@ -324,6 +357,8 @@ def test_agent_tool_calls_use_user_token_and_city_constraints(
 ) -> None:
     seed_catalog(db_session)
     user, token = _new_user(db_session, "Bengaluru")
+    user.budget = 300
+    db_session.commit()
     graph = create_agent_graph()
     mcp_app = _test_mcp_app(db_session, monkeypatch)
     events: list[dict[str, Any]] = []
@@ -337,9 +372,9 @@ def test_agent_tool_calls_use_user_token_and_city_constraints(
                 transport=httpx2.ASGITransport(app=mcp_app),
                 base_url="http://localhost:8000",
             ) as http_client:
-                return await graph.ainvoke(
+                await graph.ainvoke(
                     {
-                        "user_message": "order something spicy under 300",
+                        "user_message": "order something spicy",
                         "profile": {
                             "diet": user.diet,
                             "allergens": user.allergens,
@@ -356,10 +391,29 @@ def test_agent_tool_calls_use_user_token_and_city_constraints(
                         "use_llm": False,
                     },
                 )
+                return await graph.ainvoke(
+                    {"user_message": "1"},
+                    config={"configurable": {"thread_id": f"agent-auth-{user.id}"}},
+                    context={
+                        "mcp_token": token,
+                        "mcp_endpoint": "http://localhost:8000/mcp",
+                        "mcp_http_client": http_client,
+                        "event_emitter": collect_event,
+                        "use_llm": False,
+                    },
+                )
 
     result = asyncio.run(run())
     assert result["pending_confirmation"] is not None
     assert result["pending_confirmation"]["total"] <= 300
+    preview_call = next(
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "preview_order"
+        and event.get("status") == "running"
+    )
+    assert preview_call["arguments"]["budget_limit"] == 300
     assert db_session.scalar(select(Order).where(Order.user_id == user.id)) is None
     assert any(
         event.get("type") == "tool_call"
@@ -405,11 +459,16 @@ def test_agent_quantity_edit_replaces_cart_line_and_repreviews(
                 config = {
                     "configurable": {"thread_id": f"agent-quantity-{user.id}"}
                 }
-                initial = await graph.ainvoke(
+                await graph.ainvoke(
                     {
                         "user_message": "order something spicy under 1000",
                         "profile": profile,
                     },
+                    config=config,
+                    context=context,
+                )
+                initial = await graph.ainvoke(
+                    {"user_message": "1"},
                     config=config,
                     context=context,
                 )
@@ -521,8 +580,13 @@ def test_agent_less_spicy_edit_searches_and_replaces_dish(
                     "budget": user.budget,
                     "city": user.city,
                 }
-                initial = await graph.ainvoke(
+                await graph.ainvoke(
                     {"user_message": "order paneer tikka", "profile": profile},
+                    config=config,
+                    context=context,
+                )
+                initial = await graph.ainvoke(
+                    {"user_message": "1"},
                     config=config,
                     context=context,
                 )
@@ -542,8 +606,10 @@ def test_agent_less_spicy_edit_searches_and_replaces_dish(
 
     initial, edited = asyncio.run(run())
     assert initial["last_options"][0]["dish_id"] == "DSP001"
-    assert edited["last_options"][0]["dish_id"] == "DSP002"
-    assert edited["last_options"][0]["spice_level"] < initial["last_options"][0]["spice_level"]
+    assert edited["selected_option"]["dish_id"] == "DSP002"
+    assert edited["selected_option"]["spice_level"] < initial["selected_option"][
+        "spice_level"
+    ]
     assert edited["pending_confirmation"]["confirmation_id"] != (
         initial["pending_confirmation"]["confirmation_id"]
     )
@@ -580,11 +646,16 @@ def test_agent_high_value_order_requires_two_matching_yes_responses(
                     "budget": user.budget,
                     "city": user.city,
                 }
-                initial = await graph.ainvoke(
+                await graph.ainvoke(
                     {
                         "user_message": "get me something spicy for 10",
                         "profile": profile,
                     },
+                    config=config,
+                    context=context,
+                )
+                initial = await graph.ainvoke(
+                    {"user_message": "1"},
                     config=config,
                     context=context,
                 )
@@ -683,6 +754,8 @@ async def _run_transcript(
     user: User,
     token: str,
     message: str,
+    *,
+    use_llm: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     graph = create_agent_graph()
     config = {"configurable": {"thread_id": f"reg-{user.id}-{uuid4().hex}"}}
@@ -711,10 +784,347 @@ async def _run_transcript(
                     "mcp_endpoint": "http://localhost:8000/mcp",
                     "mcp_http_client": http_client,
                     "event_emitter": emit,
-                    "use_llm": False,
+                    "use_llm": use_llm,
                 },
             )
     return result, events
+
+
+async def _run_agent_turns(
+    db_session: Session,
+    monkeypatch,
+    user: User,
+    token: str,
+    messages: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    graph = create_agent_graph()
+    config = {"configurable": {"thread_id": f"multi-turn-{user.id}-{uuid4().hex}"}}
+    profile = {
+        "diet": user.diet,
+        "allergens": user.allergens,
+        "budget": user.budget,
+        "city": user.city,
+    }
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    mcp_app = _test_mcp_app(db_session, monkeypatch)
+    results = []
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=mcp_app),
+            base_url="http://localhost:8000",
+        ) as http_client:
+            context = {
+                "mcp_token": token,
+                "mcp_endpoint": "http://localhost:8000/mcp",
+                "mcp_http_client": http_client,
+                "event_emitter": emit,
+                "use_llm": False,
+            }
+            for message in messages:
+                results.append(
+                    await graph.ainvoke(
+                        {"user_message": message, "profile": profile},
+                        config=config,
+                        context=context,
+                    )
+                )
+    return results, events
+
+
+async def _run_confirmation_flow(
+    db_session: Session,
+    monkeypatch,
+    user: User,
+    token: str,
+    reply: str,
+    *,
+    repeat_yes: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any] | None, list[dict[str, Any]]]:
+    graph = create_agent_graph()
+    config = {"configurable": {"thread_id": f"confirm-{user.id}-{uuid4().hex}"}}
+    profile = {
+        "diet": user.diet,
+        "allergens": user.allergens,
+        "budget": user.budget,
+        "city": user.city,
+    }
+    events: list[dict[str, Any]] = []
+
+    async def emit(event: dict[str, Any]) -> None:
+        events.append(event)
+
+    mcp_app = _test_mcp_app(db_session, monkeypatch)
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=mcp_app),
+            base_url="http://localhost:8000",
+        ) as http_client:
+            context = {
+                "mcp_token": token,
+                "mcp_endpoint": "http://localhost:8000/mcp",
+                "mcp_http_client": http_client,
+                "event_emitter": emit,
+                "use_llm": False,
+            }
+            await graph.ainvoke(
+                {"user_message": "idly", "profile": profile},
+                config=config,
+                context=context,
+            )
+            preview = await graph.ainvoke(
+                {"user_message": "1"},
+                config=config,
+                context=context,
+            )
+            confirmation_id = preview["pending_confirmation"]["confirmation_id"]
+            placed = await graph.ainvoke(
+                Command(
+                    resume={
+                        "message": reply,
+                        "confirmation_id": confirmation_id,
+                    }
+                ),
+                config=config,
+                context=context,
+            )
+            repeated = None
+            if repeat_yes:
+                repeated = await graph.ainvoke(
+                    {"user_message": "yes"},
+                    config=config,
+                    context=context,
+                )
+    return preview, placed, repeated, events
+
+
+def _add_idly(db_session: Session) -> None:
+    db_session.add(
+        Dish(
+            id="D9603",
+            restaurant_id="R960",
+            name="Idly",
+            veg_type="veg",
+            jain_friendly=True,
+            spice_level=1,
+            allergens=[],
+            price=80,
+            prep_minutes=10,
+            rating=4.5,
+        )
+    )
+    db_session.commit()
+
+
+def test_agent_greetings_do_not_call_tools_or_change_cart(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+
+    for message in ("Hi", "what are you doing"):
+        result, events = asyncio.run(
+            _run_transcript(db_session, monkeypatch, user, token, message)
+        )
+
+        assert not any(event.get("type") == "tool_call" for event in events)
+        assert result.get("pending_confirmation") is None
+
+    assert db_session.scalar(
+        select(Cart).where(Cart.user_id == user.id, Cart.status == "open")
+    ) is None
+
+
+def test_agent_yes_places_once_and_a_second_yes_is_safe(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _add_idly(db_session)
+
+    preview, placed, repeated, events = asyncio.run(
+        _run_confirmation_flow(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "yes",
+            repeat_yes=True,
+        )
+    )
+
+    assert preview["pending_confirmation"] is not None
+    assert placed["placed_order"]["status"] == "PLACED"
+    assert repeated is not None
+    assert db_session.scalar(select(Order).where(Order.user_id == user.id)) is not None
+    place_calls = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "place_order"
+        and event.get("status") == "running"
+    ]
+    assert len(place_calls) == 1
+
+
+def test_agent_no_after_preview_does_not_place_order(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _add_idly(db_session)
+
+    preview, declined, _, events = asyncio.run(
+        _run_confirmation_flow(db_session, monkeypatch, user, token, "no")
+    )
+
+    assert preview["pending_confirmation"] is not None
+    assert declined.get("placed_order") is None
+    assert db_session.scalar(select(Order).where(Order.user_id == user.id)) is None
+    assert not any(
+        event.get("type") == "tool_call"
+        and event.get("name") == "place_order"
+        for event in events
+    )
+
+
+def test_agent_food_search_returns_numbered_options_without_adding(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _add_idly(db_session)
+
+    result, events = asyncio.run(
+        _run_transcript(db_session, monkeypatch, user, token, "idly")
+    )
+
+    search_calls = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        and event.get("status") == "running"
+    ]
+    assert len(search_calls) == 1
+    assert search_calls[0]["arguments"]["query"] == "idly"
+    assert result["last_options"][0]["dish_id"] == "D9603"
+    assert "\n1." in result["answer"]
+    assert not any(
+        event.get("type") == "tool_call"
+        and event.get("name") in {"add_to_cart", "preview_order"}
+        for event in events
+    )
+    assert db_session.scalar(
+        select(Cart).where(Cart.user_id == user.id, Cart.status == "open")
+    ) is None
+
+
+def test_groq_400_logs_body_and_safe_fallback_only_searches(
+    db_session: Session,
+    monkeypatch,
+    caplog,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _add_idly(db_session)
+    monkeypatch.setattr(
+        "twiggy.agent.nodes.settings.groq_api_key",
+        SecretStr("test-key-not-used"),
+    )
+
+    class BadRequest(Exception):
+        body = {"error": {"message": "response_format schema rejected"}}
+
+    class FailingExtractor:
+        def with_structured_output(self, *_args, **_kwargs):
+            return self
+
+        def with_config(self, *_args, **_kwargs):
+            return self
+
+        def invoke(self, _messages):
+            raise BadRequest("Bad Request")
+
+    monkeypatch.setattr(
+        "twiggy.agent.nodes.get_intent_model",
+        lambda: FailingExtractor(),
+    )
+    result, events = asyncio.run(
+        _run_transcript(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "idly",
+            use_llm=True,
+        )
+    )
+
+    assert "response_format schema rejected" in caplog.text
+    assert result.get("pending_confirmation") is None
+    assert any(
+        event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        for event in events
+    )
+    assert not any(
+        event.get("type") == "tool_call"
+        and event.get("name") in {"add_to_cart", "preview_order"}
+        for event in events
+    )
+    assert db_session.scalar(
+        select(Cart).where(Cart.user_id == user.id, Cart.status == "open")
+    ) is None
+
+
+def test_agent_rejects_number_selection_without_prior_search(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+
+    result, events = asyncio.run(
+        _run_transcript(db_session, monkeypatch, user, token, "1")
+    )
+
+    assert result.get("pending_confirmation") is None
+    assert any(
+        event.get("type") == "tool_call"
+        and event.get("name") == "add_to_cart"
+        and event.get("status") == "error"
+        and event.get("code") == "selection_required"
+        for event in events
+    )
+    assert db_session.scalar(
+        select(Cart).where(Cart.user_id == user.id, Cart.status == "open")
+    ) is None
+
+
+def test_agent_adds_only_the_selected_search_result(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _add_idly(db_session)
+
+    results, events = asyncio.run(
+        _run_agent_turns(db_session, monkeypatch, user, token, ["idly", "1"])
+    )
+    selected_id = results[0]["last_options"][0]["dish_id"]
+    add_calls = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "add_to_cart"
+        and event.get("status") == "success"
+    ]
+
+    assert len(add_calls) == 1
+    assert add_calls[0]["arguments"]["dish_id"] == selected_id
+    assert results[1]["pending_confirmation"] is not None
 
 
 def test_agent_nonveg_profile_can_add_nonveg_dish_and_preview(
@@ -723,9 +1133,16 @@ def test_agent_nonveg_profile_can_add_nonveg_dish_and_preview(
 ) -> None:
     user, token = _setup_nonveg_chennai_catalog(db_session)
     assert user.diet == "nonveg"
-    result, events = asyncio.run(
-        _run_transcript(db_session, monkeypatch, user, token, "I want the grill chicken")
+    results, events = asyncio.run(
+        _run_agent_turns(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            ["I want the grill chicken", "1"],
+        )
     )
+    result = results[-1]
 
     cart_events = [e["cart"] for e in events if e.get("type") == "cart"]
     assert len(cart_events) == 1

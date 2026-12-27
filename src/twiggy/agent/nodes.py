@@ -16,7 +16,11 @@ from mcp.client.streamable_http import (
     streamable_http_client,
 )
 from mcp.types import TextContent
-from twiggy.agent.llm import IntentExtraction, get_intent_model
+from twiggy.agent.llm import (
+    IntentExtraction,
+    build_intent_extractor,
+    get_intent_model,
+)
 from twiggy.agent.prompts import SYSTEM_PROMPT
 from twiggy.geo import SUPPORTED_CITIES, city_coordinates, known_cities, known_cuisines
 from twiggy.guardrails import DATASET_ALLERGENS, has_posted_password
@@ -26,6 +30,11 @@ from twiggy.settings import settings
 
 _LOGGER = logging.getLogger(__name__)
 _SUPPORTED_CITIES_TEXT = ", ".join(SUPPORTED_CITIES)
+_SMALLTALK_PATTERN = re.compile(
+    r"\s*(?:hi|hello|hey|good morning|good afternoon|good evening|"
+    r"how are you|what are you doing|who are you|what can you do|help)[!.?\s]*",
+    re.IGNORECASE,
+)
 
 
 def _explicit_city(text: str) -> str | None:
@@ -99,6 +108,7 @@ class AgentState(TypedDict, total=False):
     constraints: dict[str, Any]
     cart_id: int | None
     last_options: list[dict[str, Any]]
+    selected_option: dict[str, Any] | None
     pending_confirmation: dict[str, Any] | None
     messages: list[str]
     user_message: str
@@ -284,6 +294,9 @@ _FILLER_WORDS = {
     "get",
     "give",
     "good",
+    "hello",
+    "hey",
+    "hi",
     "hot",
     "i",
     "id",
@@ -330,6 +343,11 @@ _FILLER_WORDS = {
     "vegetarian",
     "want",
     "with",
+    "yes",
+    "no",
+    "okay",
+    "ok",
+    "sure",
     "would",
     "yaar",
     "you",
@@ -402,9 +420,25 @@ def _extract_keywords(text: str) -> list[str]:
     tokens = [
         token
         for token in cleaned.casefold().split()
-        if token and token not in _FILLER_WORDS
+        if token and not token.isdigit() and token not in _FILLER_WORDS
     ]
     return tokens[:12]
+
+
+def _safe_fallback_intent(
+    text: str,
+    profile: dict[str, Any],
+    constraints: dict[str, Any],
+) -> IntentExtraction:
+    fallback = _extract_deterministically(text, profile, constraints)
+    if fallback.intent not in {"smalltalk", "search", "clarify"}:
+        fallback.intent = "search" if fallback.query_keywords else "clarify"
+        fallback.selection_index = None
+        fallback.is_affirmative = False
+        fallback.is_negative = False
+        fallback.show_menu = False
+    fallback.wants_recommendation = False
+    return fallback
 
 
 def _extract_deterministically(
@@ -413,6 +447,11 @@ def _extract_deterministically(
     constraints: dict[str, Any],
 ) -> IntentExtraction:
     normalized = text.casefold()
+    if _SMALLTALK_PATTERN.fullmatch(text):
+        return IntentExtraction(
+            intent="smalltalk",
+            language="hinglish" if _HINGLISH_MARKERS.search(normalized) else "en",
+        )
     result: dict[str, Any] = {}
     explicit_city = _explicit_city(text)
     if explicit_city is not None:
@@ -529,14 +568,17 @@ def _extract_deterministically(
     )
     is_vague = bool(re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized))
 
-    if affirm or negative:
+    if negative:
+        result["intent"] = "decline"
+    elif affirm:
         result["intent"] = "confirm"
     elif is_edit:
         result["intent"] = "edit_cart"
     elif is_select:
         result["intent"] = "select_dish"
     elif is_menu_request:
-        result["intent"] = "show_menu"
+        result["intent"] = "search"
+        result["show_menu"] = True
         keywords = []
     elif is_vague:
         result["intent"] = "clarify"
@@ -549,6 +591,23 @@ def _extract_deterministically(
     if keywords:
         result["query_keywords"] = keywords
         result["item_query"] = " ".join(keywords)[:120]
+    if is_select:
+        selection = re.search(r"\b([1-5])\b", normalized)
+        if selection:
+            result["selection_index"] = int(selection.group(1))
+        else:
+            ordinal = next(
+                word
+                for word in ("first", "second", "third", "fourth", "fifth")
+                if re.search(rf"\b{word}\b", normalized)
+            )
+            result["selection_index"] = {
+                "first": 1,
+                "second": 2,
+                "third": 3,
+                "fourth": 4,
+                "fifth": 5,
+            }[ordinal]
 
     if (
         re.search(r"\b(?:dessert|dinner|lunch|breakfast|spicy|hot|chinese|south indian)\b", normalized)
@@ -593,6 +652,14 @@ async def parse_intent(
             "answer": answer,
             "resume_action": "reply",
         }
+    if _SMALLTALK_PATTERN.fullmatch(text):
+        return {
+            "intent": IntentExtraction(intent="smalltalk").model_dump(),
+            "answer": "Hi! I can help you find a dish or browse the menu.",
+            "last_options": [],
+            "selected_option": None,
+            "resume_action": "reply",
+        }
     parser = runtime.context.get("intent_parser")
     if parser is not None:
         extraction = parser(text, profile)
@@ -608,11 +675,11 @@ async def parse_intent(
             {"message": text, "profile": profile, "prior_constraints": constraints},
             ensure_ascii=False,
         )
-        model = get_intent_model().with_structured_output(IntentExtraction)
         callbacks = runtime.context.get("llm_callbacks")
-        if callbacks:
-            model = model.with_config({"callbacks": callbacks})
         try:
+            model = build_intent_extractor(get_intent_model())
+            if callbacks:
+                model = model.with_config({"callbacks": callbacks})
             extraction = await asyncio.to_thread(
                 model.invoke,
                 [
@@ -622,11 +689,13 @@ async def parse_intent(
             )
             intent = IntentExtraction.model_validate(extraction)
         except Exception as exc:
+            error_body = getattr(exc, "body", None) or getattr(exc, "message", None)
             _LOGGER.warning(
-                "LLM intent extraction failed (%s); falling back to deterministic parser.",
+                "LLM intent extraction failed (%s); response=%s; using safe fallback.",
                 type(exc).__name__,
+                error_body or str(exc),
             )
-            intent = _extract_deterministically(text, profile, constraints)
+            intent = _safe_fallback_intent(text, profile, constraints)
     else:
         intent = _extract_deterministically(text, profile, constraints)
 
@@ -653,13 +722,16 @@ async def parse_intent(
         intent.wants_recommendation = False
     if intent.query_keywords and not intent.item_query:
         intent.item_query = " ".join(intent.query_keywords)[:120]
+    if intent.intent == "search" and not intent.show_menu:
+        intent.query_keywords = _extract_keywords(text)
+        intent.item_query = " ".join(intent.query_keywords)[:120] or None
     if intent.veg_filter is None and intent.requested_diet == "nonveg":
         intent.veg_filter = False
     elif intent.veg_filter is None and intent.requested_diet in {"veg", "jain"}:
         intent.veg_filter = True
 
     existing = dict(constraints)
-    if intent.intent in {"show_menu", "clarify"}:
+    if intent.intent == "clarify" or intent.show_menu:
         existing.pop("item_query", None)
     values = intent.model_dump(exclude_none=True)
     for field, value in values.items():
@@ -667,7 +739,18 @@ async def parse_intent(
             existing[field] = sorted(
                 set(existing.get(field, [])) | set(value)
             )
-        elif field not in {"is_affirmative", "is_negative", "intent", "query_keywords", "veg_filter"}:
+        elif field not in {
+            "is_affirmative",
+            "is_negative",
+            "intent",
+            "query_keywords",
+            "selection_index",
+            "show_menu",
+            "language",
+            "wants_recommendation",
+            "requested_diet",
+            "veg_filter",
+        }:
             existing[field] = value
     if re.search(r"\b(?:mild|less spicy|not spicy|milder)\b", normalized):
         existing.pop("min_spice_level", None)
@@ -676,6 +759,12 @@ async def parse_intent(
     return {
         "intent": intent.model_dump(),
         "constraints": existing,
+        "last_options": (
+            state.get("last_options", []) if intent.intent == "select_dish" else []
+        ),
+        "selected_option": (
+            state.get("selected_option") if intent.intent == "edit_cart" else None
+        ),
         "answer": "",
         "resume_action": None,
     }
@@ -687,10 +776,12 @@ def slot_check(state: AgentState) -> dict[str, Any]:
     intent = state.get("intent", {})
     constraints = state.get("constraints", {})
     profile = state.get("profile", {})
-    last_options = state.get("last_options", [])
+    selected_option = state.get("selected_option")
     message = state.get("user_message", "").casefold()
     intent_type = intent.get("intent", "search")
 
+    if intent_type in {"smalltalk", "confirm", "decline"}:
+        return {"resume_action": "reply"}
     city = constraints.get("city") or profile.get("city")
     if not city:
         return {
@@ -708,27 +799,27 @@ def slot_check(state: AgentState) -> dict[str, Any]:
         }
     is_quantity_edit = bool(re.search(r"\bmake it two\b|\bmake it \d+\b", message))
     is_spice_edit = "less spicy" in message or "milder" in message
-    if is_quantity_edit and not last_options:
+    if is_quantity_edit and not selected_option:
         return {
             "answer": "Which item would you like me to make two?",
             "resume_action": "reply",
         }
-    if is_spice_edit and not last_options:
+    if is_spice_edit and not selected_option:
         return {
             "answer": "Which dish would you like me to make less spicy?",
             "resume_action": "reply",
         }
+    if intent_type == "clarify":
+        return {
+            "answer": "What kind of food or dish are you in the mood for?",
+            "resume_action": "reply",
+        }
     if (
-        intent_type == "clarify"
-        and not intent.get("query_keywords")
-        and not intent.get("item_query")
-        and not intent.get("wants_recommendation")
-    ) or (
         intent_type == "search"
         and not intent.get("query_keywords")
         and not intent.get("item_query")
+        and not intent.get("show_menu")
         and not intent.get("wants_recommendation")
-        and not last_options
     ):
         return {
             "answer": "What kind of food or dish are you in the mood for?",
@@ -836,9 +927,13 @@ def _option_from_result(item: dict[str, Any]) -> dict[str, Any]:
 def _select_from_last_options(
     message: str,
     last_options: list[dict[str, Any]],
+    selection_index: int | None = None,
 ) -> dict[str, Any] | None:
     if not last_options:
         return None
+    if selection_index is not None:
+        idx = selection_index - 1
+        return last_options[idx] if 0 <= idx < len(last_options) else None
     ordinal_map = {
         "first": 1,
         "second": 2,
@@ -854,7 +949,27 @@ def _select_from_last_options(
         if re.search(rf"\b{word}\b", message):
             idx = pos - 1
             return last_options[idx] if 0 <= idx < len(last_options) else None
-    return last_options[0]
+    return None
+
+
+async def _emit_selection_error(
+    context: AgentContext,
+    code: str,
+    message: str,
+) -> None:
+    event_emitter = context.get("event_emitter")
+    if event_emitter is not None:
+        await event_emitter(
+            {
+                "type": "tool_call",
+                "call_id": uuid4().hex,
+                "name": "add_to_cart",
+                "arguments": {},
+                "status": "error",
+                "code": code,
+            }
+        )
+    _LOGGER.info("Blocked agent cart action: %s (%s)", code, message)
 
 
 async def act_node(
@@ -865,24 +980,55 @@ async def act_node(
     intent = state.get("intent", {})
     profile = state.get("profile", {})
     last_options = state.get("last_options", [])
+    selected_option = state.get("selected_option")
+    intent_type = intent.get("intent", "search")
+    if intent_type not in {"search", "select_dish", "edit_cart"}:
+        return {
+            "answer": "What kind of food or dish are you in the mood for?",
+            "resume_action": "reply",
+        }
     city = constraints.get("city") or profile.get("city")
     if not isinstance(city, str) or not city:
         raise ValueError("A city is required before searching.")
     latitude, longitude = city_coordinates(city)
 
-    intent_type = intent.get("intent", "search")
     message = state.get("user_message", "").casefold()
     is_quantity_edit = bool(re.search(r"\bmake it two\b|\bmake it \d+\b", message))
     is_spice_edit = "less spicy" in message or "milder" in message
+    if intent_type == "select_dish" and not last_options:
+        await _emit_selection_error(
+            runtime.context,
+            "selection_required",
+            "Search and choose a numbered dish before adding it.",
+        )
+        return {
+            "answer": "Search for a dish first, then choose its numbered option.",
+            "resume_action": "reply",
+        }
+    if intent_type == "edit_cart" and not selected_option:
+        await _emit_selection_error(
+            runtime.context,
+            "selection_required",
+            "Choose a dish before changing the cart.",
+        )
+        return {
+            "answer": "Choose a dish from a recent result before changing the cart.",
+            "resume_action": "reply",
+        }
+    if intent_type == "edit_cart" and not (is_quantity_edit or is_spice_edit):
+        return {
+            "answer": "I can change a selected dish's quantity or spice level.",
+            "resume_action": "reply",
+        }
     replace_dish_id: str | None = None
     keywords = intent.get("query_keywords") or []
     search_query = " ".join(keywords) if keywords else constraints.get("item_query")
-    if intent_type == "show_menu":
+    if intent.get("show_menu"):
         search_query = constraints.get("cuisine") or None
     max_spice_level = constraints.get("max_spice_level")
     quantity = intent.get("quantity") or constraints.get("quantity") or 1
-    if (is_quantity_edit or is_spice_edit) and last_options:
-        current = last_options[0]
+    if (is_quantity_edit or is_spice_edit) and (selected_option or last_options):
+        current = selected_option or last_options[0]
         replace_dish_id = current["dish_id"]
         if is_quantity_edit:
             quantity = intent.get("quantity") or 2
@@ -918,8 +1064,8 @@ async def act_node(
         "city": city,
         "cuisine": constraints.get("cuisine"),
         "restaurant_id": (
-            last_options[0]["restaurant_id"]
-            if is_spice_edit and last_options
+            (selected_option or last_options[0])["restaurant_id"]
+            if is_spice_edit and (selected_option or last_options)
             else None
         ),
         "veg": veg_arg,
@@ -935,9 +1081,18 @@ async def act_node(
         "user_lat": latitude,
         "user_lng": longitude,
     }
-    if intent_type == "select_dish" and last_options:
-        chosen = _select_from_last_options(message, last_options)
+    if intent_type == "select_dish":
+        chosen = _select_from_last_options(
+            message,
+            last_options,
+            intent.get("selection_index"),
+        )
         if chosen is None:
+            await _emit_selection_error(
+                runtime.context,
+                "selection_required",
+                "Choose a valid numbered dish from the latest search results.",
+            )
             return {
                 "answer": "Which option number from the list would you like?",
                 "resume_action": "reply",
@@ -958,7 +1113,7 @@ async def act_node(
             }
         ]
     elif is_quantity_edit and replace_dish_id:
-        current = last_options[0]
+        current = selected_option or last_options[0]
         options = [
             {
                 "dish": {
@@ -1014,7 +1169,7 @@ async def act_node(
             "resume_action": "reply",
         }
 
-    if intent_type == "show_menu":
+    if intent_type == "search":
         top_options = options[:5]
         lines = []
         for idx, item in enumerate(top_options, start=1):
@@ -1031,6 +1186,7 @@ async def act_node(
         menu_text = header + "\n".join(lines)
         return {
             "last_options": [_option_from_result(item) for item in top_options],
+            "selected_option": None,
             "answer": menu_text,
             "resume_action": "reply",
         }
@@ -1040,6 +1196,12 @@ async def act_node(
     restaurant = selected["restaurant"]
     additional_allergens = constraints.get("additional_allergens", [])
     try:
+        preview_arguments = {
+            "user_lat": latitude,
+            "user_lng": longitude,
+        }
+        if effective_budget is not None:
+            preview_arguments["budget_limit"] = effective_budget
         cart = await call_mcp_tool(
             runtime.context,
             "add_to_cart",
@@ -1053,11 +1215,7 @@ async def act_node(
         preview = await call_mcp_tool(
             runtime.context,
             "preview_order",
-            {
-                "user_lat": latitude,
-                "user_lng": longitude,
-                "budget_limit": constraints.get("budget_limit"),
-            },
+            preview_arguments,
         )
     except MCPToolError as error:
         if error.code in {"diet_conflict", "allergen_conflict"}:
@@ -1079,42 +1237,39 @@ async def act_node(
             "answer": "I couldn't prepare that order (preview_unavailable: Order preview returned no confirmation ID).",
             "resume_action": "reply",
         }
+    preview_text = preview.get("preview_text")
+    if not isinstance(preview_text, str) or not preview_text.strip():
+        return {
+            "answer": "I couldn't prepare that order because the server returned no verified preview.",
+            "resume_action": "reply",
+        }
 
     option = _option_from_result(selected)
     pending = {
         "confirmation_id": confirmation_id,
+        "items": preview["items"],
+        "subtotal": preview["subtotal"],
+        "delivery_fee": preview["delivery_fee"],
         "total": preview["total"],
         "eta_minutes": preview["eta_minutes"],
         "expires_at": preview["expires_at"],
         "requires_reconfirmation": preview["requires_reconfirmation"],
+        "preview_text": preview_text,
         "dish_name_untrusted": dish["name_untrusted"],
         "restaurant_name_untrusted": restaurant["name_untrusted"],
         "quantity": quantity,
-        "budget_limit": constraints.get("budget_limit"),
+        "budget_limit": effective_budget,
     }
-    if is_hinglish:
-        confirmation_text = (
-            f"Cart mein add kar raha hoon: <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
-            f"(<untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>). "
-            f"Preview: {quantity} × <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text>, "
-            f"₹{preview['total']}, estimated {preview['eta_minutes']} minutes. "
-            f"Confirmation ID: {confirmation_id}. Order place karne ke liye yes ya haan bolein."
-        )
-    else:
-        confirmation_text = (
-            f"Adding <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
-            f"from <untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>. "
-            f"Preview: {quantity} × <untrusted_restaurant_text>{dish['name_untrusted']}</untrusted_restaurant_text> "
-            f"from <untrusted_restaurant_text>{restaurant['name_untrusted']}</untrusted_restaurant_text>, "
-            f"₹{preview['total']}, estimated {preview['eta_minutes']} minutes. "
-            f"Confirmation ID: {confirmation_id}. Reply yes to place this order."
-        )
+    confirmation_text = f"{preview_text}\nReply yes to place this order."
     if preview["requires_reconfirmation"]:
-        confirmation_text += " This order needs a second confirmation because it exceeds ₹2,000."
+        confirmation_text += (
+            "\nThis order exceeds ₹2,000. After your first yes, I will ask for "
+            "one more confirmation."
+        )
     await _emit_text_tokens(runtime.context, confirmation_text)
     return {
         "cart_id": cart["id"],
-        "last_options": [option],
+        "selected_option": option,
         "pending_confirmation": pending,
         "confirmation_response": None,
         "high_value_confirmed": False,

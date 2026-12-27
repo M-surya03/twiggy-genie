@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from twiggy.models import AccessToken, Dish, Restaurant, User
-from tests.test_agent import _run_transcript
+from tests.test_agent import _run_agent_turns, _run_transcript
 
 
 def _setup_user_and_menu(db_session: Session, *, diet: str = "nonveg") -> tuple[User, str]:
@@ -78,10 +78,17 @@ def test_hinglish_order_and_menu_requests(
 ) -> None:
     user, token = _setup_user_and_menu(db_session)
 
-    order_res, _ = asyncio.run(
-        _run_transcript(db_session, monkeypatch, user, token, "mujhe grill chicken chahiye")
+    order_turns, _ = asyncio.run(
+        _run_agent_turns(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            ["mujhe grill chicken chahiye", "1"],
+        )
     )
-    assert order_res["intent"]["language"] == "hinglish"
+    search_res, order_res = order_turns
+    assert search_res["intent"]["language"] == "hinglish"
     assert order_res["pending_confirmation"]["confirmation_id"] in order_res["answer"]
     assert "Grill Chicken" in order_res["answer"]
 
