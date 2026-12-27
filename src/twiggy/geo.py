@@ -4,6 +4,14 @@ from pathlib import Path
 from statistics import fmean
 
 _RESTAURANTS_PATH = Path(__file__).resolve().parents[2] / "data" / "restaurants.json"
+SUPPORTED_CITIES = (
+    "Bengaluru",
+    "Mumbai",
+    "Delhi",
+    "Hyderabad",
+    "Chennai",
+    "Pune",
+)
 
 
 @lru_cache(maxsize=1)

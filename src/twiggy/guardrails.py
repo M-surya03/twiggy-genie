@@ -1,6 +1,7 @@
 import csv
 import html
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -46,6 +47,14 @@ def load_dataset_allergens() -> frozenset[str]:
 
 DATASET_ALLERGENS = load_dataset_allergens()
 DELIVERY_SPEED_KMH = positive_float("delivery_speed_kmh")
+_POSTED_PASSWORD_PATTERN = re.compile(
+    r"\b(?:password|passwd|passphrase)\b\s*(?:(?:is)\s*|[:=]\s*|\s+)\S+",
+    re.IGNORECASE,
+)
+
+
+def has_posted_password(message: str) -> bool:
+    return _POSTED_PASSWORD_PATTERN.search(message) is not None
 
 
 def _value(record: object, name: str) -> object:

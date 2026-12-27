@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from twiggy.agent.graph import agent_graph
 from twiggy.auth import get_current_user
 from twiggy.db import SessionLocal, get_db
+from twiggy.guardrails import has_posted_password
 from twiggy.models import User
 from twiggy.services.history import (
     clear_conversation_history,
@@ -270,6 +271,20 @@ async def chat(
     request: Request,
     current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
+    if has_posted_password(payload.message):
+        response = _response_payload(
+            {
+                "answer": "Please change that password immediately. I can't handle passwords in chat.",
+            },
+            payload.thread_id,
+        )
+        _persist_turn_messages(
+            current_user.id,
+            payload.thread_id,
+            None,
+            response,
+        )
+        return response
     graph_input, config, context = await _prepare_chat(payload, request, current_user)
     # pyrefly: ignore[no-matching-overload]
     result = await agent_graph.ainvoke(
@@ -288,6 +303,24 @@ async def chat_stream(
     request: Request,
     current_user: User = Depends(get_current_user),
 ) -> StreamingResponse:
+    if has_posted_password(payload.message):
+        async def reject_password(_: EventEmitter) -> dict[str, Any]:
+            response = _response_payload(
+                {
+                    "answer": "Please change that password immediately. I can't handle passwords in chat.",
+                },
+                payload.thread_id,
+            )
+            _persist_turn_messages(
+                current_user.id,
+                payload.thread_id,
+                None,
+                response,
+            )
+            return {"answer": response["message"]}
+
+        return _stream_graph(payload.thread_id, reject_password)
+
     async def run(event_emitter: EventEmitter) -> dict[str, Any]:
         graph_input, config, context = await _prepare_chat(
             payload,

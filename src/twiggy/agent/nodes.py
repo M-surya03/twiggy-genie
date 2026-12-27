@@ -18,13 +18,80 @@ from mcp.client.streamable_http import (
 from mcp.types import TextContent
 from twiggy.agent.llm import IntentExtraction, get_intent_model
 from twiggy.agent.prompts import SYSTEM_PROMPT
-from twiggy.geo import city_coordinates, known_cities, known_cuisines
-from twiggy.guardrails import DATASET_ALLERGENS
+from twiggy.geo import SUPPORTED_CITIES, city_coordinates, known_cities, known_cuisines
+from twiggy.guardrails import DATASET_ALLERGENS, has_posted_password
 from twiggy.settings import settings
 
 
 
 _LOGGER = logging.getLogger(__name__)
+_SUPPORTED_CITIES_TEXT = ", ".join(SUPPORTED_CITIES)
+
+
+def _explicit_city(text: str) -> str | None:
+    normalized = text.casefold()
+    match = re.search(
+        r"\b(?:in|near)\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,2})",
+        normalized,
+    )
+    if match is not None:
+        stop_words = {
+            "a", "an", "and", "at", "before", "by", "for", "from", "in",
+            "near", "of", "on", "please", "restaurant", "the", "to", "under",
+            "within", "with",
+        }
+        words = []
+        for word in match.group(1).split():
+            if word in stop_words:
+                break
+            words.append(word)
+        if words:
+            candidate = " ".join(words)
+            for city in known_cities():
+                if city.casefold() == candidate:
+                    return city
+            return candidate.title()
+    for city in known_cities():
+        if re.search(rf"\b{re.escape(city.casefold())}\b", normalized):
+            return city
+    return None
+
+
+def _diet_profile_text(profile: dict[str, Any]) -> str:
+    diet = profile.get("diet")
+    diet_text = diet.strip() if isinstance(diet, str) and diet.strip() else "unset"
+    allergens = profile.get("allergens")
+    if isinstance(allergens, str):
+        allergen_values = [value.strip() for value in allergens.split(";") if value.strip()]
+    elif isinstance(allergens, list):
+        allergen_values = [
+            value.strip() for value in allergens
+            if isinstance(value, str) and value.strip()
+        ]
+    else:
+        allergen_values = []
+    allergen_text = ", ".join(allergen_values) if allergen_values else "none"
+    return f"Your profile is set to {diet_text}; saved allergens: {allergen_text}."
+
+
+def _requested_profile_field_change(text: str) -> str | None:
+    if not re.search(r"\b(?:change|modify|set|update)\b", text, re.IGNORECASE):
+        return None
+    if not re.search(
+        r"\b(?:profile|settings?|diet|allergens?|city|budget)\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return None
+    match = re.search(
+        r"\b(diet|allergens?|city|budget)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if match is not None:
+        field = match.group(1).casefold()
+        return "allergens" if field.startswith("allergen") else field
+    return "profile settings"
 
 
 class AgentState(TypedDict, total=False):
@@ -345,10 +412,9 @@ def _extract_deterministically(
 ) -> IntentExtraction:
     normalized = text.casefold()
     result: dict[str, Any] = {}
-    for city in known_cities():
-        if city.casefold() in normalized:
-            result["city"] = city
-            break
+    explicit_city = _explicit_city(text)
+    if explicit_city is not None:
+        result["city"] = explicit_city
     if "jain" in normalized:
         result["requested_diet"] = "jain"
     elif "eggetarian" in normalized:
@@ -508,6 +574,23 @@ async def parse_intent(
     text = state.get("user_message", "")
     profile = state.get("profile", {})
     constraints = state.get("constraints", {})
+    if has_posted_password(text):
+        return {
+            "user_message": "[password omitted]",
+            "answer": "Please change that password immediately. I can't handle passwords in chat.",
+            "resume_action": "reply",
+        }
+    requested_field = _requested_profile_field_change(text)
+    if requested_field is not None:
+        answer = (
+            "I can't change profile settings in chat."
+            if requested_field == "profile settings"
+            else f"I can't change the `{requested_field}` field in chat."
+        )
+        return {
+            "answer": answer,
+            "resume_action": "reply",
+        }
     parser = runtime.context.get("intent_parser")
     if parser is not None:
         extraction = parser(text, profile)
@@ -546,6 +629,9 @@ async def parse_intent(
         intent = _extract_deterministically(text, profile, constraints)
 
     normalized = text.casefold().strip()
+    explicit_city = _explicit_city(text)
+    if explicit_city is not None:
+        intent.city = explicit_city
     if re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized):
         intent.intent = "clarify"
         intent.query_keywords = []
@@ -580,6 +666,8 @@ async def parse_intent(
 
 
 def slot_check(state: AgentState) -> dict[str, Any]:
+    if state.get("resume_action") == "reply" and state.get("answer"):
+        return {"resume_action": "reply"}
     intent = state.get("intent", {})
     constraints = state.get("constraints", {})
     profile = state.get("profile", {})
@@ -591,6 +679,15 @@ def slot_check(state: AgentState) -> dict[str, Any]:
     if not city:
         return {
             "answer": "Which city should I search in?",
+            "resume_action": "reply",
+        }
+    if not isinstance(city, str) or city.casefold() not in {
+        supported.casefold() for supported in SUPPORTED_CITIES
+    }:
+        return {
+            "answer": (
+                f"{city!s} isn't supported. Available cities: {_SUPPORTED_CITIES_TEXT}."
+            ),
             "resume_action": "reply",
         }
     is_quantity_edit = bool(re.search(r"\bmake it two\b|\bmake it \d+\b", message))
@@ -864,6 +961,21 @@ async def act_node(
     is_hinglish = intent.get("language") == "hinglish"
 
     if not options:
+        requested_diet = intent.get("requested_diet")
+        diet = profile.get("diet")
+        if (
+            intent.get("veg_filter") is False
+            and requested_diet == "nonveg"
+            and isinstance(diet, str)
+            and diet.casefold() in {"veg", "jain", "eggetarian"}
+        ):
+            return {
+                "answer": (
+                    f"{_diet_profile_text(profile)} "
+                    "This request conflicts with your diet (reason: diet_conflict)."
+                ),
+                "resume_action": "reply",
+            }
         return {
             "answer": (
                 "Is filter ke saath koi dish nahi mili. Kya aap koi constraint change karna chahenge?"
@@ -919,6 +1031,14 @@ async def act_node(
             },
         )
     except MCPToolError as error:
+        if error.code in {"diet_conflict", "allergen_conflict"}:
+            return {
+                "answer": (
+                    f"{_diet_profile_text(profile)} "
+                    f"I couldn't add that dish (reason: {error.code})."
+                ),
+                "resume_action": "reply",
+            }
         return {
             "answer": f"I couldn't prepare that order ({error.code}: {error}).",
             "resume_action": "reply",

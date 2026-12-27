@@ -34,6 +34,40 @@ def test_voice_chat_rejects_anonymous_requests(client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_voice_chat_ignores_posted_password_without_persisting_it(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _new_user(db_session, "Bengaluru")
+    persisted: list[tuple[str | None, dict[str, Any]]] = []
+
+    def persist(
+        _user_id: int,
+        _thread_id: str,
+        user_message: str | None,
+        response_payload: dict[str, Any],
+    ) -> None:
+        persisted.append((user_message, response_payload))
+
+    monkeypatch.setattr("twiggy.routes.voice_routes._persist_turn_messages", persist)
+    monkeypatch.setattr(
+        "twiggy.routes.voice_routes.agent_graph.ainvoke",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("graph was called")),
+    )
+    secret = "sensitive-example-password"
+    response = client.post(
+        "/voice/chat",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"message": f"My password is {secret}"},
+    )
+
+    assert response.status_code == 200
+    assert "change that password" in response.json()["message"]
+    assert secret not in response.text
+    assert persisted[0][0] is None
+
+
 def _new_user(db_session: Session, city: str) -> tuple[User, str]:
     user = User(
         email=f"agent-{city.lower()}-{uuid4().hex}@example.test",
@@ -93,6 +127,23 @@ def test_agent_clarifies_vague_and_contextless_edits() -> None:
     assert edit["answer"].count("?") == 1
     assert vague.get("pending_confirmation") is None
     assert edit.get("pending_confirmation") is None
+
+
+def test_agent_does_not_claim_to_change_profile_settings() -> None:
+    graph = create_agent_graph()
+    result = asyncio.run(
+        graph.ainvoke(
+            {
+                "user_message": "Change my diet to nonveg",
+                "profile": {"diet": "veg", "allergens": [], "city": "Delhi"},
+            },
+            config={"configurable": {"thread_id": f"profile-change-{uuid4().hex}"}},
+            context={"use_llm": False},
+        )
+    )
+
+    assert result["answer"] == "I can't change the `diet` field in chat."
+    assert result.get("pending_confirmation") is None
 
 
 async def _run_clarifications(run) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -610,11 +661,12 @@ async def _run_transcript(
     return result, events
 
 
-def test_agent_grill_chicken_grounds_cart_and_preview_id(
+def test_agent_nonveg_profile_can_add_nonveg_dish_and_preview(
     db_session: Session,
     monkeypatch,
 ) -> None:
     user, token = _setup_nonveg_chennai_catalog(db_session)
+    assert user.diet == "nonveg"
     result, events = asyncio.run(
         _run_transcript(db_session, monkeypatch, user, token, "I want the grill chicken")
     )
@@ -649,6 +701,54 @@ def test_agent_nonveg_menu_searches_with_veg_false(
     assert "Grill Chicken" in result["answer"]
     assert "Paneer Tikka" not in result["answer"]
     assert "Confirmation ID" not in result["answer"]
+
+
+def test_agent_veg_profile_reports_nonveg_diet_conflict(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    user.diet = "veg"
+    db_session.commit()
+
+    result, _ = asyncio.run(
+        _run_transcript(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "I want non-veg grill chicken",
+        )
+    )
+
+    assert result.get("pending_confirmation") is None
+    assert "reason: diet_conflict" in result["answer"]
+    assert "profile is set to veg" in result["answer"]
+    assert "saved allergens: none" in result["answer"]
+
+
+def test_agent_rejects_unsupported_city_without_search(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    result, events = asyncio.run(
+        _run_transcript(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "find Delhi grill chicken in Jaipur",
+        )
+    )
+
+    assert "Jaipur isn't supported" in result["answer"]
+    assert "Bengaluru, Mumbai, Delhi, Hyderabad, Chennai, Pune" in result["answer"]
+    assert not any(
+        event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        for event in events
+    )
 
 
 def test_agent_list_available_searches_without_query(

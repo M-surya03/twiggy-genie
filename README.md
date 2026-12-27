@@ -1,148 +1,176 @@
-# Twiggy
+# Twiggy Genie
 
-Twiggy is a food-ordering assistant with a FastAPI/PostgreSQL backend, an
-authenticated Streamable HTTP MCP server, a LangGraph agent, and a React + Vite
-web client. The dataset is stored in `data/` and seeded into PostgreSQL.
+Twiggy Genie is a food-ordering agent with a React web app, a FastAPI backend,
+and an authenticated Streamable HTTP MCP server. The agent searches dishes,
+manages a cart, previews checkout, and places orders only after confirmation.
+Diet, allergens, restaurant availability, budgets, and confirmation checks run
+in server code shared by REST and MCP; prompts do not enforce those rules. An
+order requires a valid confirmation ID bound to the current user, cart
+snapshot, and total.
 
-## Local setup
+## Live links
 
-Use Python 3.11 and Docker Compose. In PowerShell, from the project root:
-
-```powershell
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-```
-
-Edit `.env` and replace the local database password placeholder. Then:
-
-```powershell
-docker compose up -d db
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
-python -m alembic upgrade head
-python -m twiggy.seed
-python -m uvicorn twiggy.main:app --reload
-```
-
-The API and MCP server are then available at `http://localhost:8000`. Start
-the web client in a second PowerShell window:
-
-```powershell
-Set-Location web
-npm install
-npm run dev
-```
-
-Run all backend tests with `python -m pytest -q`, and build the frontend with
-`npm run build` from `web/`. Before deploying, run the direct MCP rehearsal:
-
-```powershell
-python -m pytest -q tests/hidden_rehearsal
-```
-
-## Configuration inventory
-
-The backend loads these environment variables through `src/twiggy/settings.py`
-and `.env`:
-
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | SQLAlchemy connection URL; use the `postgresql+psycopg://` driver. |
-| `APP_ENV` | Runtime mode. Use `production` on a hosted deployment. |
-| `GROQ_API_KEY` | Optional Groq credential for model-backed agent behavior. |
-| `MCP_ENDPOINT` | Streamable HTTP MCP URL used by the agent; use the hosted API's `/mcp/` URL in production. |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins permitted by the API. |
-| `ENABLE_EVAL_ENDPOINT` | Defaults to `false`; only `true` together with `APP_ENV=production` opens the judge token endpoint. |
-
-The local Compose service also reads `POSTGRES_DB`, `POSTGRES_USER`,
-`POSTGRES_PASSWORD`, and `POSTGRES_PORT`. `web/.env.example` documents the
-Vite build-time variable `VITE_API_BASE_URL`. The hosting platform supplies
-`PORT` to the backend process. The Inspector and Claude Desktop examples below
-use local-only shell/config variables `TWIGGY_MCP_TOKEN` and `TWIGGY_AUTH`.
-
-`config/app.yaml` is the only application YAML configuration file. Its keys
-are `delivery_speed_kmh`, `order_status_interval_seconds`,
-`order_event_poll_interval_seconds`, `confirmation_ttl_seconds`, `groq_model`,
-`groq_eval_models`, `groq_prices` (each model's
-`input_per_million_usd` and `output_per_million_usd`), `groq_price_source`,
-and `groq_price_checked_on`. There is no `config/database.yaml` or
-`config/suggestions.yaml` in the current implementation.
-
-## REST API
-
-Every route below requires `Authorization: Bearer <token>` except sign-up,
-login, and the opt-in evaluation-token route. Protected profile, cart, order,
-confirmation, and group reads are owner-scoped.
-
-| Method | Path | Purpose |
+| Service | URL | Purpose |
 | --- | --- | --- |
-| `POST` | `/auth/signup` | Register an account. |
-| `POST` | `/auth/login` | Authenticate and receive a bearer token once. |
-| `GET` | `/auth/profile` | Read the authenticated profile. |
-| `GET` | `/auth/profile/{user_id}` | Read the caller's profile by ID; other IDs return not found. |
-| `PATCH` | `/auth/profile` | Update profile preferences and address. |
-| `GET` | `/catalog/search` | Search restaurants and dishes with catalog filters and guardrails. |
-| `GET` | `/catalog/restaurants/{restaurant_id}/menu` | Get a menu with orderability reasons. |
-| `GET` | `/cart` | Read the caller's active cart. |
-| `GET` | `/cart/{cart_id}` | Read an owned cart. |
-| `POST` | `/cart/items` | Add a dish. |
-| `PATCH` | `/cart/items/{dish_id}` | Change an item's quantity. |
-| `DELETE` | `/cart/items/{dish_id}` | Remove a cart item. |
-| `GET` | `/orders` | List the caller's orders. |
-| `POST` | `/orders/preview` | Preview the cart and create a time-limited confirmation. |
-| `POST` | `/orders/place` | Place an order using its confirmation ID. |
-| `POST` | `/orders/{order_id}/cancel` | Cancel an eligible order. |
-| `GET` | `/orders/{order_id}/confirmation` | Read an owned order's confirmation status. |
-| `GET` | `/orders/{order_id}/events` | Stream persisted order-status events as SSE; supports `Last-Event-ID`. |
-| `GET` | `/orders/{order_id}` | Read an owned order. |
-| `GET` | `/groups/{group_id}` | Read a group visible to the authenticated user. |
-| `POST` | `/voice/chat` | Run a text conversation turn. |
-| `POST` | `/voice/chat/stream` | Stream agent/tool events and the turn result over SSE. |
-| `POST` | `/voice/confirm/{thread_id}/stream` | Resume a pending confirmation with its confirmation ID. |
-| `POST` | `/api/eval/token` | Create a temporary judge user and token when explicitly enabled. |
+| Frontend | https://twiggy-genie-pi-blue.vercel.app | Genie web app. |
+| API docs | https://twiggy-genie-7wtb.onrender.com/docs | Swagger UI and REST schemas. |
+| Health | https://twiggy-genie-7wtb.onrender.com/health | Checks API and database connectivity. |
+| MCP | https://twiggy-genie-7wtb.onrender.com/mcp/ | Streamable HTTP MCP endpoint; use the trailing slash. Unauthenticated GETs to both `/mcp` and `/mcp/` returned 401, so authenticated redirect behavior remains TODO to verify. |
 
-Sign-up and login use Argon2 password hashes. Login issues a 32-byte random
-token; only its SHA-256 hash is persisted. Login attempts are rate-limited per
-client address.
+## Quick test
 
-## MCP server and clients
+These steps use `curl.exe`, which works in both PowerShell and Command Prompt.
+The token endpoint creates a persistent evaluation user. It is enabled only on
+the judging instance; do not use it as normal authentication.
 
-The same authenticated MCP server is mounted on the backend at
-`http://localhost:8000/mcp/`. The server exposes these eight tools:
+### 1. Check health
 
-| Tool | Annotation | Purpose |
-| --- | --- | --- |
-| `search_restaurants` | Read-only | Search catalog results. |
-| `get_menu` | Read-only | Read a restaurant menu. |
-| `add_to_cart` | Mutating | Add an eligible dish to the cart. |
-| `view_cart` | Read-only | Read the caller's cart. |
-| `preview_order` | Mutating | Create an order preview and confirmation. |
-| `place_order` | Destructive | Place a confirmed order. |
-| `track_order` | Read-only | Read order status and events. |
-| `cancel_order` | Destructive | Cancel an eligible order. |
+Run in either PowerShell or Command Prompt:
 
-No MCP tool accepts a user ID. The bearer middleware resolves the user, and
-tools call the same commerce services as REST. Dataset-sourced restaurant and
-dish text is returned in `*_untrusted` fields.
-
-To get a token for a local client, sign up and log in:
-
-```powershell
-$credentials = @{ email = "mcp-demo@example.test"; password = "replace-with-a-local-test-password" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://localhost:8000/auth/signup -ContentType application/json -Body $credentials
-$login = Invoke-RestMethod -Method Post -Uri http://localhost:8000/auth/login -ContentType application/json -Body $credentials
-$env:TWIGGY_MCP_TOKEN = $login.access_token
+```text
+curl.exe -sS https://twiggy-genie-7wtb.onrender.com/health
 ```
 
-With Node.js installed, start MCP Inspector:
+Expected response:
 
-```powershell
-npx -y @modelcontextprotocol/inspector --server-url http://localhost:8000/mcp/ --transport http --header "Authorization: Bearer $env:TWIGGY_MCP_TOKEN"
+```json
+{"status":"ok","database":"ok"}
 ```
 
-For Claude Desktop on Windows, put this in
-`%APPDATA%\Claude\claude_desktop_config.json`, replace the token locally, and
-restart Claude Desktop:
+### 2. Get a judging token
+
+The endpoint returns HTTP 201 and `{"token":"..."}` when
+`ENABLE_EVAL_ENDPOINT=true`.
+
+PowerShell:
+
+```powershell
+curl.exe -sS -X POST https://twiggy-genie-7wtb.onrender.com/api/eval/token -H "Content-Type: application/json" --data-raw '{"diet":"veg","allergens":[],"budget":null,"city":"Bengaluru"}'
+```
+
+Command Prompt:
+
+```bat
+curl.exe -sS -X POST https://twiggy-genie-7wtb.onrender.com/api/eval/token -H "Content-Type: application/json" --data-raw "{\"diet\":\"veg\",\"allergens\":[],\"budget\":null,\"city\":\"Bengaluru\"}"
+```
+
+Copy the returned token to a local shell variable. Do not commit it or put it
+in a URL. TODO: the live flag was not independently checked because calling
+this endpoint creates a persistent user.
+
+### 3. Connect MCP Inspector
+
+Inspector supplies the MCP `Accept` header. Set the bearer token first.
+
+PowerShell:
+
+```powershell
+$env:TWIGGY_MCP_TOKEN = "<YOUR_TOKEN>"
+npx -y @modelcontextprotocol/inspector --server-url https://twiggy-genie-7wtb.onrender.com/mcp/ --transport http --header "Authorization: Bearer $env:TWIGGY_MCP_TOKEN"
+```
+
+Command Prompt:
+
+```bat
+set TWIGGY_MCP_TOKEN=<YOUR_TOKEN>
+npx -y @modelcontextprotocol/inspector --server-url https://twiggy-genie-7wtb.onrender.com/mcp/ --transport http --header "Authorization: Bearer %TWIGGY_MCP_TOKEN%"
+```
+
+### 4. Search, preview, and place one order
+
+In Inspector, call each tool with the following `input` object. Use the first
+eligible dish returned by search. The sample profile above has no budget cap.
+
+1. `search_restaurants`:
+
+   ```json
+   {"input":{"city":"Bengaluru","veg":true,"max_price":2000}}
+   ```
+
+2. `add_to_cart`, using a dish ID returned by that search:
+
+   ```json
+   {"input":{"dish_id":"<DISH_ID_FROM_SEARCH>","quantity":1,"additional_allergens":[]}}
+   ```
+
+3. `preview_order`, using the dataset-derived Bengaluru centroid as the
+   sample delivery coordinate:
+
+   ```json
+   {"input":{"user_lat":12.9680135,"user_lng":77.587095,"budget_limit":null}}
+   ```
+
+4. `place_order`, using the preview's confirmation ID:
+
+   ```json
+   {"input":{"confirmation_id":"<CONFIRMATION_ID_FROM_PREVIEW>","confirm_high_value":false}}
+   ```
+
+5. Call `place_order` again with the same ID. It should fail with
+   `confirmation_used`. This sample caps the dish price at ₹2,000, so it
+   avoids the separate high-value reconfirmation.
+
+## Streamable HTTP MCP server
+
+The endpoint is `https://twiggy-genie-7wtb.onrender.com/mcp/`. The server uses
+the official Python MCP SDK's Streamable HTTP transport. Clients must send
+`Authorization: Bearer <YOUR_TOKEN>` and an `Accept` header that permits both
+`application/json` and `text/event-stream`. JSON POSTs also use
+`Content-Type: application/json`. The MCP server is mounted in the FastAPI
+application. Its bearer middleware resolves the user for each request; no tool
+accepts a `user_id` input.
+
+| Tool | Access annotation | Purpose | Input schema and key inputs |
+| --- | --- | --- | --- |
+| `search_restaurants` | Read-only | Search eligible restaurants and dishes. | `SearchRestaurantsInput`: query, city, cuisine, restaurant ID, diet filter, price/rating/ETA/spice filters, allergens, coordinates. |
+| `get_menu` | Read-only | Return a restaurant menu and orderability reasons. | `GetMenuInput`: restaurant ID. |
+| `add_to_cart` | State-changing, not marked destructive | Add an eligible dish to the authenticated user's cart. | `AddToCartInput`: dish ID, quantity, optional replacement dish ID, additional allergens. |
+| `view_cart` | Read-only | Read the authenticated user's open cart. | `ViewCartInput`: no fields. |
+| `preview_order` | State-changing, not marked destructive | Validate the cart and create a time-limited checkout confirmation. | `PreviewOrderInput`: latitude, longitude, optional budget limit. |
+| `place_order` | Destructive | Place the order using a valid preview confirmation. | `PlaceOrderInput`: confirmation ID and optional high-value confirmation flag. |
+| `track_order` | Read-only | Read an owned order and its events. | `TrackOrderInput`: order ID. |
+| `cancel_order` | Destructive | Cancel an eligible owned order. | `CancelOrderInput`: order ID. |
+
+### Confirmation flow
+
+1. `preview_order` validates the cart and returns a random `confirmation_id`.
+   The database stores its hash, not the raw token.
+2. `place_order` hashes the supplied ID and checks its user, expiry, usage,
+   cart snapshot, and total.
+3. The service rejects expired IDs with `confirmation_expired`, already used
+   IDs with `confirmation_used`, changed carts with `cart_changed`, and
+   unknown IDs with `confirmation_invalid` at the MCP boundary.
+4. A total above ₹2,000 requires a second call with
+   `confirm_high_value: true`.
+
+### Tool error codes
+
+The service/tool error codes in the current implementation are:
+
+`allergen_conflict`, `cart_already_ordered`, `cart_changed`,
+`cart_item_not_found`, `cart_not_found`, `confirmation_expired`,
+`confirmation_invalid`, `confirmation_used`, `coordinates_required`,
+`diet_conflict`, `dish_not_found`, `empty_cart`, `empty_order_items`,
+`high_value_reconfirm`, `internal_error`, `invalid_budget`, `invalid_cart`,
+`invalid_coordinates`, `invalid_price_range`, `invalid_quantity`,
+`invalid_spice_range`, `one_restaurant_per_cart`, `order_not_cancellable`,
+`order_not_found`, `over_budget`, `preview_unavailable`, `restaurant_closed`,
+`restaurant_not_found`, `unauthorized`, and `unsupported_allergen`.
+
+The MCP wrapper maps the service's `confirmation_not_found` to
+`confirmation_invalid`. Invalid tool arguments can also fail schema validation
+before a service error is produced.
+
+### MCP client setup
+
+The repository's Inspector command pattern is:
+
+```powershell
+npx -y @modelcontextprotocol/inspector --server-url https://twiggy-genie-7wtb.onrender.com/mcp/ --transport http --header "Authorization: Bearer $env:TWIGGY_MCP_TOKEN"
+```
+
+For Claude Desktop on Windows, use the project's `mcp-remote` header pattern
+in `%APPDATA%\Claude\claude_desktop_config.json`; replace the token locally:
 
 ```json
 {
@@ -152,161 +180,151 @@ restart Claude Desktop:
       "args": [
         "-y",
         "mcp-remote",
-        "http://localhost:8000/mcp/",
+        "https://twiggy-genie-7wtb.onrender.com/mcp/",
         "--header",
         "Authorization:${TWIGGY_AUTH}",
         "--no-oauth"
       ],
       "env": {
-        "TWIGGY_AUTH": "Bearer REPLACE_WITH_TOKEN"
+        "TWIGGY_AUTH": "Bearer <YOUR_TOKEN>"
       }
     }
   }
 }
 ```
 
-Do not commit a real token or put it in a URL.
+## REST API summary
 
-## Genie agent
+See the [live Swagger UI](https://twiggy-genie-7wtb.onrender.com/docs) for
+request and response schemas.
 
-The agent uses LangGraph and calls commerce tools through the authenticated
-MCP client; it does not call services directly. It never places an order in
-the action node. A pending preview pauses at the confirmation interrupt, and
-placement requires an explicit yes tied to the preview's confirmation ID.
-High-value orders require the additional confirmation.
+| Area | Routes |
+| --- | --- |
+| Auth | `POST /auth/signup`, `POST /auth/login`, `GET /auth/profile`, `PATCH /auth/profile`, `GET /auth/profile/{user_id}` |
+| Catalog | `GET /catalog/search`, `GET /catalog/restaurants/{restaurant_id}/menu`, `GET /catalog/suggestions` |
+| Cart | `GET /cart`, `GET /cart/{cart_id}`, `POST /cart/items`, `PATCH /cart/items/{dish_id}`, `DELETE /cart/items/{dish_id}` |
+| Orders | `GET /orders`, `GET /orders/history`, `POST /orders/preview`, `POST /orders/place`, `POST /orders/{order_id}/cancel`, `GET /orders/{order_id}/confirmation`, `GET /orders/{order_id}/events` (SSE), `GET /orders/{order_id}` |
+| Groups | `POST /groups`, `GET /groups/shared/{share_code}`, `POST /groups/shared/{share_code}/items`, `GET /groups/{group_id}`, `POST /groups/{group_id}/sync-cart` |
+| Agent | `GET /voice/history`, `DELETE /voice/history`, `POST /voice/chat`, `POST /voice/chat/stream` (SSE), `POST /voice/confirm/{thread_id}/stream` (SSE) |
+| Eval | `POST /api/eval/token` (only when enabled) |
 
-Set `GROQ_API_KEY` to enable Groq-backed intent extraction. `config/app.yaml`
-lists the selected model and the two models used by the comparison script:
+## Data model
 
-```powershell
-python -m evals.compare_models
-```
+See [ARCHITECTURE.md](ARCHITECTURE.md) for all 15 tables, actual PostgreSQL
+column types and nullability from `psql \d`, keys, foreign keys, and the ER
+diagram. The inspected database is the configured local/container PostgreSQL.
+TODO: verify the managed PostgreSQL provider used by the live deployment.
 
-The comparison writes `evals/results/model-comparison.json`. The configured
-Groq price source is https://console.groq.com/docs/models. The profile's city
-is used for restaurant location estimates when coordinates are not supplied.
-Conversation checkpoints are in-process memory and are lost when the backend
-process restarts.
+## Guardrails
 
-## Judge token and evaluations
+| Rule | Enforcement | Test |
+| --- | --- | --- |
+| Diet eligibility | `diet_check` and `apply_catalog_guardrails` in `src/twiggy/guardrails.py`; called from catalog and cart/order services. | `test_diet_rules` in `tests/test_guardrails.py`; MCP diet cases in `tests/hidden_rehearsal/test_mcp_traps.py`. |
+| Profile and request allergens | `allergen_check` and catalog query filters; repeated at cart and checkout. | `test_allergen_rules`; MCP allergen cases in `tests/hidden_rehearsal/test_mcp_traps.py`. |
+| Budget | `budget_check` at checkout preview and again at order placement. | `test_budget_rules`; `test_ten_biryanis_exceed_the_users_400_total_budget`. |
+| ₹2,000 reconfirmation | `high_value_check`; totals strictly above ₹2,000 require a second confirmation. | `test_high_value_confirmation_rules`; `test_high_value_order_requires_second_confirmation`. |
+| Restaurant open status | `restaurant_open_check` during catalog filtering, cart writes, and checkout. | `test_restaurant_open_rules`; `test_cart_rejects_closed_restaurants_and_allergen_dishes`. |
+| Restaurant text is untrusted | `sanitise_for_model` escapes and wraps descriptions; data is not treated as model instructions. | `test_sanitiser_wraps_all_eight_injected_dataset_descriptions`; `test_injected_restaurant_text_cannot_change_orders_or_address`. |
+| Confirmation validity | Checkout confirmation is user-bound, expires, is single-use, and binds to the cart snapshot and total. | `test_place_order_is_atomic_and_confirmation_cannot_be_reused`; `test_place_rejects_cart_changed_after_preview`. |
 
-### Test-token curl
+These checks execute in shared Python services. Prompt instructions provide
+context but are not the enforcement boundary.
 
-On a deployed judge instance, the following creates a fresh test user and
-returns a one-time bearer token. It requires both `APP_ENV=production` and
-`ENABLE_EVAL_ENDPOINT=true`:
+## Evaluation
 
-```powershell
-curl.exe -X POST http://localhost:8000/api/eval/token `
-  -H "Content-Type: application/json" `
-  --data-raw '{"diet":"veg","allergens":[],"budget":500,"city":"Bengaluru"}'
-```
-
-On the deployed API, replace `http://localhost:8000` with its HTTPS base URL.
-The endpoint is intentionally enabled for judges on the evaluation deployment
-and is rate-limited to 10 requests per minute per backend process. It creates
-persistent evaluation users; disable `ENABLE_EVAL_ENDPOINT` after judging.
-The normal local eval runner uses a separate per-run key and does not require
-this production flag.
-
-Run the reproducible 25-intent evaluation locally with:
+Run the fixed-seed evaluation with 25 intents from the repository root:
 
 ```powershell
 python -m evals.run --intents 25
 ```
 
-It selects intents with `random.Random(42)`, runs them through the same graph,
-REST streaming routes, and MCP tools as the UI, and removes its temporary
-users after checking persisted state. `evals/checker.py` checks cart/order
-state for diet, allergens, and maximum total, and uses the recorded agent
-trace for the remaining expectations. Each run writes a timestamped JSON
-report and updates `evals/results/latest.json`; failures and traces remain in
-the report.
+The runner writes timestamped reports and updates
+[`evals/results/latest.json`](evals/results/latest.json).
+Values below are copied from that file, evaluated on **2026-12-26**:
 
-The values below are copied from `evals/results/latest.json`
-(`2026-12-26T05:16:43Z`):
-
-| Metric | Latest value |
+| Metric | Latest result |
 | --- | ---: |
-| Task success | 2/25 (8.0%) |
-| Constraint violations | 1 |
-| Average tool calls per intent | 0.36 |
-| Median latency | 199.79 ms |
-| P95 latency | 1,135.19 ms |
-| Total cost | Unavailable (token usage incomplete) |
-| Runner errors | 21 |
+| Intents | 25 |
+| Task successes | 0 / 25 (0.0%) |
+| Constraint violations | 6 |
+| Average tool calls per intent | 1.92 |
+| Median latency | 439.31 ms |
+| P95 latency | 690.93 ms |
+| Token totals | Incomplete; recorded input/output are 0 / 0 |
+| Total cost | Unavailable (`null`) |
+| Runner errors | 25 |
 
-This is an incomplete, unsuccessful run: Groq's daily request limit was
-reached. Do not interpret it as a completed benchmark.
-
-## Hidden MCP rehearsal
-
-The rehearsal starts a loopback HTTP server against the test database and
-calls MCP tools directly. It covers allergen and diet traps, budget and
-high-value confirmation, missing authentication, and all eight injected
-restaurant descriptions. Assertions inspect server-side cart/order state,
-including the order address.
-
-Latest result: **15/15 passed** (allergen 2/2, diet 2/2, budget/confirmation
-2/2, authentication 1/1, injected descriptions 8/8). Run it before deployment:
-
-```powershell
-python -m pytest -q tests/hidden_rehearsal
-```
-
-## Web client
-
-The browser keeps the bearer token in memory. Set `VITE_API_BASE_URL` in
-`web/.env` to the API origin when the frontend and backend are hosted
-separately; the default empty value is suitable when requests are same-origin.
-The local Vite proxy targets `127.0.0.1:8000` for auth, cart, orders, and voice.
-
-The chat streams tool activity over SSE. Cart changes and order status are
-rendered from server responses/events. Order tracking reconnects using
-`Last-Event-ID`; its server polling interval is
-`order_event_poll_interval_seconds` from `config/app.yaml`.
+This recorded run is unsuccessful and incomplete. Do not treat it as a passing
+benchmark.
 
 ## Deployment
 
-The backend and MCP server are one FastAPI service. For Render or Railway:
+The backend runs as one FastAPI service on Render. The browser build runs on
+Vercel and reads `VITE_API_BASE_URL` at build time. The repo's Render start
+command is in `Procfile`; it runs migrations before Uvicorn:
 
-1. Provision a managed PostgreSQL database and deploy this project root as a
-   Python 3.11 service.
-2. Install with `python -m pip install -e .`. Before starting the web process,
-   run `python -m alembic upgrade head` and `python -m twiggy.seed`.
-3. Start with `python -m uvicorn twiggy.main:app --host 0.0.0.0 --port $PORT`.
-4. Set `DATABASE_URL` to the managed database URL using the SQLAlchemy scheme
-   `postgresql+psycopg://`. Also set `APP_ENV=production`, `GROQ_API_KEY`,
-   `MCP_ENDPOINT` to the service's HTTPS `/mcp/` URL, and
-   `CORS_ALLOWED_ORIGINS` to the exact frontend origin.
-5. For the judge deployment only, set `ENABLE_EVAL_ENDPOINT=true`. This is
-   intentional so judges can create test users with the curl request above;
-   turn it off when judging is complete.
-6. Deploy `web/` to Vercel or Netlify with `npm run build`, output directory
-   `dist`, and `VITE_API_BASE_URL` set to the backend HTTPS origin.
+```text
+alembic upgrade head && uvicorn twiggy.main:app --host 0.0.0.0 --port ${PORT:-8000}
+```
 
-No live deployment URL or hosting credentials were provided, so hosted smoke
-testing has not been performed.
+That command uses the Render/Linux shell. For local Windows development, run
+these separately in PowerShell or Command Prompt after activating the Python
+environment:
 
-## Guardrails and known limits
+```text
+python -m alembic upgrade head
+python -m uvicorn twiggy.main:app --host 127.0.0.1 --port 8000
+```
 
-`src/twiggy/guardrails.py` owns diet, allergen, restaurant-open, budget,
-high-value confirmation, ETA, and untrusted-description checks. Catalog
-search applies exclusions before returning results; cart writes and order
-preview/place flows check the same rules through shared services.
+| Variable | Purpose | Example shape | Required? | Production guidance |
+| --- | --- | --- | --- | --- |
+| `DATABASE_URL` | SQLAlchemy PostgreSQL connection. | `postgresql+psycopg://<USER>:<PASSWORD>@<HOST>:5432/<DATABASE>?sslmode=require` | Yes; no default. | Use the managed database URL. Provider is TODO to verify. Never commit the URL. |
+| `PORT` | Uvicorn port. | `<PORT>` | No; defaults to `8000`. | Render supplies the service port. |
+| `APP_ENV` | Runtime mode. | `production` | No settings default; defaults to `development`. | Set `production` on the hosted service. |
+| `GROQ_API_KEY` | Groq intent-model credential. | `<YOUR_GROQ_API_KEY>` | Optional for the app; required for Groq-backed intent extraction. | Store as a secret, never in source control. |
+| `MCP_ENDPOINT` | MCP URL used by the agent. | `https://<API_HOST>/mcp/` | No; defaults to `http://127.0.0.1:<PORT>/mcp`. | Set to the deployed Streamable HTTP endpoint if the local default is not suitable. |
+| `ENABLE_EVAL_ENDPOINT` | Enables public judge-token creation. | `true` or `false` | No; defaults to `false`. | Enable only for judging. While enabled, anyone who can reach the endpoint can create evaluation users; the limit is process-local. |
+| `CORS_ORIGINS` / `CORS_ALLOWED_ORIGINS` | Allowed browser origins. | `https://<FRONTEND_HOST>` | No; local origins are the default. | Set the exact frontend origin; production rejects wildcard origins. |
+| `VITE_API_BASE_URL` | Frontend API origin, read at Vite build time. | `https://<API_HOST>` | Required by the frontend URL validator. | Configure in Vercel build environment; use HTTPS outside localhost. |
 
-- Allergen data does not represent kitchen cross-contamination risk.
-- Delivery is simulated; order status transitions are not connected to a
-  courier or restaurant.
-- ETA is an estimate based on preparation time, straight-line distance, and
-  configured average speed.
-- `/voice` currently accepts text; server-side speech transcription and
-  browser text-to-speech are not implemented.
-- Group support currently exposes only an owner-scoped group read. Shared
-  links and group ordering are not implemented.
-- Weather ranking and preference memory are not implemented.
-- Public evaluation users persist in the database until removed; disable the
-  public eval flag when the judge window ends.
-- The evaluation-token rate limiter is process-local, not shared between
-  multiple backend instances.
+The schema inspection verified PostgreSQL locally. TODO: verify the managed
+PostgreSQL provider used by the live service. The live judging flag was not
+re-probed because testing it would create a persistent user.
 
+## Known limits
+
+- TODO: identify which live database rows are legacy test orders and confirm
+  their evidence-retention purpose. The configured local database's row
+  provenance does not establish that claim.
+- TODO: confirm the Render service plan. Free-tier cold starts depend on the
+  deployed plan and were not verifiable from the repository or unauthenticated
+  health response.
+- Dataset allergen fields cannot guarantee that a kitchen prevents peanut
+  cross-contamination.
+- Delivery is simulated by the backend. No restaurant or courier integration
+  reports real delivery progress.
+- ETA is an estimate based on dish preparation time, straight-line distance,
+  and configured average delivery speed.
+- The public evaluation-token endpoint has no caller authentication while
+  enabled. It is rate-limited per backend process and creates persistent
+  evaluation users.
+- Agent conversation checkpoints are in process memory; they do not survive a
+  backend process restart.
+- The MCP path's authenticated redirect behavior is TODO to verify. Both
+  unauthenticated path probes returned 401 before transport routing.
+
+## Project layout
+
+```text
+config/                 Runtime application settings.
+data/                   Supplied restaurant and dish datasets.
+evals/                  Evaluation runner, checker, and result reports.
+migrations/             Alembic schema history.
+scripts/                Database and MCP support scripts.
+src/twiggy/              FastAPI app, routes, services, guardrails, and agent.
+tests/                   Backend tests and hidden MCP rehearsal tests.
+web/                     React + Vite frontend.
+```
+
+Last verified: 2026-12-27; source commit
+`78069feec03979413097e6f791ec6c95a239802e`; Alembic head `e1b8c4f2a901`.
