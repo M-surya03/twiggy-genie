@@ -112,7 +112,7 @@ export function dedupeClarifyingMessages(messages) {
       }
       lastAssistantQuestion = isQuestion ? normalized : null;
     } else if (entry?.role === "user") {
-      // Keep tracking last assistant question across turns so consecutive identical questions are suppressed
+      lastAssistantQuestion = null;
     }
     result.push(entry);
   }
