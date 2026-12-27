@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import twiggy.routes.order_routes as order_routes
 import twiggy.services.orders as order_service
 from twiggy.models import (
+    Cart,
     CheckoutConfirmation,
     Dish,
     DishAllergen,
@@ -302,6 +303,130 @@ def test_place_rejects_cart_changed_after_preview(client, db_session: Session) -
     assert placed.status_code == 409
     assert placed.json()["code"] == "cart_changed"
     assert db_session.scalar(select(Order).where(Order.user_id == 1)) is None
+
+
+def test_place_rejects_confirmation_from_another_user(
+    client,
+    db_session: Session,
+) -> None:
+    owner_token = create_user(client)
+    other_token = create_user(client, "other-buyer@example.test")
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(owner_token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(owner_token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+
+    placed = client.post(
+        "/orders/place",
+        headers=auth(other_token),
+        json={"confirmation_id": preview["confirmation_id"]},
+    )
+
+    assert placed.status_code == 404
+    assert placed.json()["code"] == "confirmation_not_found"
+    assert db_session.scalar(select(Order)) is None
+
+
+def test_expired_confirmation_is_rejected(client, db_session: Session) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901")
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+    confirmation = db_session.scalar(select(CheckoutConfirmation))
+    assert confirmation is not None
+    confirmation.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    db_session.commit()
+
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview["confirmation_id"]},
+    )
+
+    assert placed.status_code == 410
+    assert placed.json()["code"] == "confirmation_expired"
+    assert db_session.scalar(select(Order)) is None
+
+
+def test_place_rejects_changed_eta_after_preview(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901", lat=13, lng=77)
+    add_dish(db_session, "D9001", "R901", prep_minutes=10)
+    db_session.commit()
+    client.post("/cart/items", headers=auth(token), json={"dish_id": "D9001"})
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    ).json()
+
+    dish = db_session.get(Dish, "D9001")
+    assert dish is not None
+    dish.prep_minutes = 30
+    db_session.commit()
+
+    placed = client.post(
+        "/orders/place",
+        headers=auth(token),
+        json={"confirmation_id": preview["confirmation_id"]},
+    )
+
+    assert placed.status_code == 409
+    assert placed.json()["code"] == "cart_changed"
+    assert db_session.scalar(select(Order)) is None
+
+
+def test_preview_uses_catalog_price_not_cart_json(
+    client,
+    db_session: Session,
+) -> None:
+    token = create_user(client)
+    add_restaurant(db_session, "R901")
+    add_dish(db_session, "D9001", "R901", price=300)
+    db_session.commit()
+    added = client.post(
+        "/cart/items",
+        headers=auth(token),
+        json={"dish_id": "D9001", "quantity": 2},
+    )
+    assert added.status_code == 201
+    cart = db_session.scalar(select(Cart).where(Cart.user_id == 1))
+    assert cart is not None
+    cart.items = [
+        {
+            **cart.items[0],
+            "unit_price": 1,
+            "line_total": 2,
+        }
+    ]
+    db_session.commit()
+
+    viewed = client.get("/cart", headers=auth(token))
+    preview = client.post(
+        "/orders/preview",
+        headers=auth(token),
+        json={"user_lat": 13, "user_lng": 77},
+    )
+
+    assert viewed.status_code == preview.status_code == 200
+    assert viewed.json()["total"] == 600
+    assert viewed.json()["items"][0]["unit_price"] == 300
+    assert preview.json()["total"] == 600
+    assert preview.json()["items"][0]["line_total"] == 600
 
 
 def test_cart_change_invalidates_preview_even_if_contents_are_restored(

@@ -45,12 +45,18 @@ def _snapshot_hash(
     cart_snapshot: dict[str, Any],
     total: int,
     expires_at: datetime,
+    eta_minutes_value: int,
+    eta_lat: float,
+    eta_lng: float,
 ) -> str:
     payload = {
         "user_id": user_id,
         "cart_snapshot": cart_snapshot,
         "total": total,
         "expires_at": _utc(expires_at).isoformat(timespec="microseconds"),
+        "eta_minutes": eta_minutes_value,
+        "eta_lat": float(eta_lat),
+        "eta_lng": float(eta_lng),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -226,7 +232,15 @@ def preview_order(
     now = datetime.now(timezone.utc)
     expires_at = now + timedelta(seconds=_CONFIRMATION_TTL_SECONDS)
     token, token_hash = create_access_token()
-    snapshot_hash = _snapshot_hash(user.id, snapshot, total, expires_at)
+    snapshot_hash = _snapshot_hash(
+        user.id,
+        snapshot,
+        total,
+        expires_at,
+        eta,
+        user_lat,
+        user_lng,
+    )
 
     with db.begin_nested():
         confirmation = CheckoutConfirmation(
@@ -288,6 +302,16 @@ def place_order(
         )
         if checkout is None:
             raise ServiceError("confirmation_not_found", "Confirmation not found.", 404)
+        if (
+            checkout.cart_id is None
+            or checkout.total is None
+            or checkout.snapshot_hash is None
+            or checkout.eta_minutes is None
+            or checkout.eta_lat is None
+            or checkout.eta_lng is None
+            or checkout.expires_at is None
+        ):
+            raise ServiceError("confirmation_not_found", "Confirmation not found.", 404)
         latest_confirmation_id = db.scalar(
             select(CheckoutConfirmation.id)
             .where(
@@ -328,10 +352,19 @@ def place_order(
             checkout.eta_lng,
             checkout.budget_limit,
         )
+        current_snapshot_hash = _snapshot_hash(
+            user.id,
+            snapshot,
+            total,
+            checkout.expires_at,
+            checkout.eta_minutes,
+            checkout.eta_lat,
+            checkout.eta_lng,
+        )
         if (
             total != checkout.total
-            or _snapshot_hash(user.id, snapshot, total, checkout.expires_at)
-            != checkout.snapshot_hash
+            or eta != checkout.eta_minutes
+            or current_snapshot_hash != checkout.snapshot_hash
         ):
             raise ServiceError(
                 "cart_changed",
