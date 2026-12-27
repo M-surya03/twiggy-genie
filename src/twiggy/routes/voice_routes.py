@@ -255,6 +255,20 @@ def read_chat_history(
         return list_conversation_history(db, current_user.id, thread_id=thread_id)
 
 
+@router.get("/state/{thread_id}")
+async def read_thread_state(
+    thread_id: str = Path(min_length=1, max_length=64),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, Any]:
+    snapshot = await agent_graph.aget_state(
+        _thread_config(current_user.id, thread_id)
+    )
+    pending = snapshot.values.get("pending_confirmation") if snapshot.values else None
+    return {
+        "pending_confirmation": pending if isinstance(pending, dict) else None,
+    }
+
+
 @router.delete("/history")
 def delete_chat_history(
     thread_id: str | None = None,

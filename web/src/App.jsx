@@ -266,6 +266,7 @@ function App() {
         const lastThread = serverChat[serverChat.length - 1].thread_id;
         setActiveThreadId(lastThread);
         threadIdRef.current = lastThread;
+        void loadThreadPreview(lastThread, accessToken);
         setMessages(
           serverChat
             .filter((entry) => entry.thread_id === lastThread)
@@ -277,6 +278,23 @@ function App() {
       }
     }
     void loadContextualSuggestions(accessToken, weatherMode, serverProfile.city);
+  }
+
+  async function loadThreadPreview(threadId, accessToken = token) {
+    try {
+      const state = await apiRequest(
+        `/voice/state/${encodeURIComponent(threadId)}`,
+        accessToken,
+      );
+      if (threadIdRef.current === threadId) {
+        setPendingConfirmation(state?.pending_confirmation ?? null);
+      }
+    } catch (requestError) {
+      if (threadIdRef.current === threadId) {
+        setPendingConfirmation(null);
+        setNotice(friendlyError(requestError));
+      }
+    }
   }
 
   async function submitAuth(event) {
@@ -724,6 +742,7 @@ function App() {
     setStreamingText("");
     setToolCalls([]);
     setPendingConfirmation(null);
+    void loadThreadPreview(conversation.thread_id);
     setNotice("");
     navigate("/");
   }

@@ -144,6 +144,29 @@ def test_chat_stream_emits_tool_cart_token_and_completion_events(
     assert graph.configs[0]["configurable"]["thread_id"].endswith(":stream-thread")
 
 
+def test_thread_state_restores_only_the_authenticated_users_pending_preview(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    pending = {
+        "confirmation_id": "c" * 43,
+        "total": 912,
+        "eta_minutes": 34,
+    }
+    graph = FakeAgentGraph(pending)
+    monkeypatch.setattr(voice_routes, "agent_graph", graph)
+    token = _login(client, "state@example.test")
+
+    response = client.get(
+        "/voice/state/state-thread",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"pending_confirmation": pending}
+    assert graph.configs[0]["configurable"]["thread_id"].endswith(":state-thread")
+
+
 def test_confirm_stream_resumes_matching_preview_with_confirmation_id_only(
     client: TestClient,
     monkeypatch,
