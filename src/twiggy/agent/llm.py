@@ -81,7 +81,7 @@ def get_intent_model(model_name: str | None = None) -> ChatGroq:
         raise ValueError("groq_model must be configured in config/app.yaml.")
     return ChatGroq(
         model=configured_model,
-        api_key=settings.groq_api_key.get_secret_value(),
+        api_key=settings.groq_api_key.get_secret_value(), # type: ignore
         temperature=0,
     )
 
