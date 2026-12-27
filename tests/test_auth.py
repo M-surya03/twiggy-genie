@@ -71,6 +71,19 @@ def test_wrong_password_does_not_issue_a_token(client, db_session: Session) -> N
     assert db_session.scalar(select(AccessToken)) is None
 
 
+def test_logout_revokes_only_the_presented_token(client, db_session: Session) -> None:
+    signup(client, "logout@example.test")
+    first_token = login(client, "logout@example.test")
+    second_token = login(client, "logout@example.test")
+
+    response = client.post("/auth/logout", headers=bearer(first_token))
+
+    assert response.status_code == 204
+    assert client.get("/auth/profile", headers=bearer(first_token)).status_code == 401
+    assert client.get("/auth/profile", headers=bearer(second_token)).status_code == 200
+    assert db_session.query(AccessToken).count() == 1
+
+
 @pytest.mark.parametrize(
     "authorization",
     [None, "Basic abc", "Bearer malformed", f"Bearer {'x' * 43}"],

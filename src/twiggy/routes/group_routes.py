@@ -56,10 +56,12 @@ def add_shared_group_item(
     share_code: str,
     payload: AddGroupItemRequest,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ) -> dict[str, Any]:
     return add_group_item_by_share_code(
         db,
         share_code,
+        current_user,
         dish_id=payload.dish_id,
         added_by=payload.added_by,
         quantity=payload.quantity,

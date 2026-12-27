@@ -137,6 +137,7 @@ def _apply_cart_additions(
     additions: list[tuple[str, int, list[str]]],
     *,
     replace_dish_id: str | None = None,
+    replace_cart: bool = False,
 ) -> dict[str, Any]:
     if not additions:
         raise ServiceError("empty_order_items", "Order has no items to add.", 409)
@@ -191,7 +192,7 @@ def _apply_cart_additions(
             )
             db.add(cart)
             db.flush()
-        updated_items = [dict(item) for item in cart.items]
+        updated_items = [] if replace_cart else [dict(item) for item in cart.items]
         if replace_dish_id is not None:
             if not any(
                 item.get("dish_id") == replace_dish_id for item in updated_items
@@ -239,8 +240,15 @@ def add_items_to_cart(
     db: Session,
     user: User,
     additions: list[tuple[str, int, list[str]]],
+    *,
+    replace_existing: bool = False,
 ) -> dict[str, Any]:
-    return _apply_cart_additions(db, user, additions)
+    return _apply_cart_additions(
+        db,
+        user,
+        additions,
+        replace_cart=replace_existing,
+    )
 
 
 def add_to_cart(

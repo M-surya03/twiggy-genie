@@ -194,6 +194,25 @@ describe("Twiggy Genie UI utilities & styles", () => {
     assert.match(suggestionsPage, /Find this dish/);
   });
 
+  it("revokes sign-in on logout and requires sign-in for shared group contributions", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const settings = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SettingsDrawer.jsx"),
+      "utf8",
+    );
+    const sharedGroup = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SharedGroupPage.jsx"),
+      "utf8",
+    );
+
+    assert.match(app, /apiRequest\("\/auth\/logout"/);
+    assert.match(settings, /Saved delivery addresses/);
+    assert.match(settings, /onSetDefaultAddress/);
+    assert.match(sharedGroup, /apiRequest\([\s\S]*token/);
+    assert.match(sharedGroup, /if \(!token\)/);
+    assert.match(sharedGroup, /allerg(?:y|ies) profile/i);
+  });
+
   it("produces view-state snapshots at 375px, 768px, and 1280px including sidebar states", () => {
     const viewports = [375, 768, 1280];
     const states = [

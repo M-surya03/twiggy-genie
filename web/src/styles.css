@@ -1442,6 +1442,62 @@ h3 {
   font-size: 1rem;
 }
 
+.saved-addresses {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+
+.saved-addresses h3,
+.saved-address-form h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.saved-address-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.saved-address-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+
+.saved-address-row p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+
+.saved-address-default {
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.saved-address-actions {
+  display: grid;
+  justify-items: end;
+  gap: 8px;
+}
+
+.saved-address-form {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+
 .dish-detail-body {
   display: grid;
   gap: 12px;

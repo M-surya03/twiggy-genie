@@ -67,6 +67,31 @@ class ProfileUpdate(BaseModel):
         return values
 
 
+class AddressCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str = Field(min_length=1, max_length=80)
+    address: str = Field(min_length=1, max_length=500)
+    is_default: bool = False
+
+    @field_validator("label", "address")
+    @classmethod
+    def strip_required_text(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("This field cannot be empty")
+        return normalized
+
+
+class AddressResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    label: str
+    address: str
+    is_default: bool
+
+
 class CartAddRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

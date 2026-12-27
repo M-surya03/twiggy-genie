@@ -1,13 +1,108 @@
+import importlib.util
 import os
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
 from twiggy.settings import settings
+
+
+def test_saved_address_and_group_contributor_migration_round_trip() -> None:
+    root = Path(__file__).resolve().parents[1]
+    migration_path = (
+        root
+        / "migrations"
+        / "versions"
+        / "c3d9a5e8b721_addresses_and_group_contributors.py"
+    )
+    spec = importlib.util.spec_from_file_location("addresses_and_group_migration", migration_path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as connection:
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE users (
+                    id INTEGER PRIMARY KEY,
+                    address VARCHAR(500)
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                "INSERT INTO users (id, address) VALUES (1, 'Legacy address')"
+            )
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE order_group_items (
+                    id INTEGER PRIMARY KEY,
+                    group_id INTEGER NOT NULL,
+                    dish_id VARCHAR(8) NOT NULL,
+                    added_by VARCHAR(80) NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    unit_price INTEGER NOT NULL,
+                    created_at DATETIME NOT NULL
+                )
+                """
+            )
+
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+
+            saved = connection.exec_driver_sql(
+                "SELECT user_id, label, address, is_default FROM user_addresses"
+            ).one()
+            assert tuple(saved) == (1, "Default", "Legacy address", 1)
+            assert "added_by_user_id" in {
+                column["name"]
+                for column in inspect(connection).get_columns("order_group_items")
+            }
+            connection.exec_driver_sql(
+                """
+                INSERT INTO order_group_items (
+                    id, group_id, dish_id, added_by, quantity, unit_price,
+                    created_at, added_by_user_id
+                )
+                VALUES (1, 1, 'D0001', 'Member', 1, 100, CURRENT_TIMESTAMP, 1)
+                """
+            )
+
+            connection.exec_driver_sql(
+                """
+                INSERT INTO user_addresses (user_id, label, address, is_default)
+                VALUES (1, 'Office', 'Office address', false)
+                """
+            )
+            with pytest.raises(RuntimeError, match="would be discarded"):
+                with Operations.context(MigrationContext.configure(connection)):
+                    migration.downgrade()
+            connection.exec_driver_sql(
+                "DELETE FROM user_addresses WHERE label = 'Office'"
+            )
+            with pytest.raises(RuntimeError, match="would be discarded"):
+                with Operations.context(MigrationContext.configure(connection)):
+                    migration.downgrade()
+            connection.exec_driver_sql("DELETE FROM order_group_items")
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.downgrade()
+
+            assert connection.exec_driver_sql(
+                "SELECT address FROM users WHERE id = 1"
+            ).scalar_one() == "Legacy address"
+            assert "added_by_user_id" not in {
+                column["name"]
+                for column in inspect(connection).get_columns("order_group_items")
+            }
+    finally:
+        engine.dispose()
 
 
 def _insert_legacy_rows(engine) -> tuple[int, int, int]:
@@ -15,8 +110,11 @@ def _insert_legacy_rows(engine) -> tuple[int, int, int]:
         user_id = connection.execute(
             text(
                 """
-                INSERT INTO users (email, password_hash, diet, allergens, city)
-                VALUES ('migration-test@example.test', 'not-used', 'veg', '[]', 'Chennai')
+                INSERT INTO users (email, password_hash, diet, allergens, address, city)
+                VALUES (
+                    'migration-test@example.test', 'not-used', 'veg', '[]',
+                    'Migration legacy address', 'Chennai'
+                )
                 RETURNING id
                 """
             )
@@ -157,7 +255,7 @@ def test_confirmation_and_snapshot_migration_round_trip(monkeypatch) -> None:
     monkeypatch.setattr(settings, "database_url", database_url)
     try:
         command.upgrade(config, "e1b8c4f2a901")
-        _, order_id, legacy_id = _insert_legacy_rows(engine)
+        user_id, order_id, legacy_id = _insert_legacy_rows(engine)
 
         command.upgrade(config, "head")
         _assert_confirmation_tables(engine, legacy_table=False)
@@ -185,6 +283,24 @@ def test_confirmation_and_snapshot_migration_round_trip(monkeypatch) -> None:
             }
             assert "delivery_address_snapshot" in order_columns
             assert "restaurant_name_snapshot" in order_columns
+            migrated_address = connection.execute(
+                text(
+                    """
+                    SELECT label, address, is_default
+                    FROM user_addresses
+                    WHERE user_id = :user_id
+                    """
+                ),
+                {"user_id": user_id},
+            ).one()
+            assert migrated_address.label == "Default"
+            assert migrated_address.address == "Migration legacy address"
+            assert migrated_address.is_default is True
+            group_item_columns = {
+                column["name"]
+                for column in inspect(connection).get_columns("order_group_items")
+            }
+            assert "added_by_user_id" in group_item_columns
 
         command.downgrade(config, "-1")
         _assert_confirmation_tables(engine, legacy_table=True)
@@ -213,6 +329,9 @@ def test_confirmation_and_snapshot_migration_round_trip(monkeypatch) -> None:
             assert connection.execute(
                 text("SELECT count(*) FROM checkout_confirmations")
             ).scalar_one() == 1
+            assert connection.execute(
+                text("SELECT address FROM users WHERE email = 'migration-test@example.test'")
+            ).scalar_one() == "Migration legacy address"
 
         command.upgrade(config, "head")
         _assert_confirmation_tables(engine, legacy_table=False)

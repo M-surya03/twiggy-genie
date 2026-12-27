@@ -111,6 +111,8 @@ function App() {
   const [password, setPassword] = useState("");
   const [profile, setProfile] = useState(EMPTY_PROFILE);
   const [profileDraft, setProfileDraft] = useState(profileDraftFrom(EMPTY_PROFILE));
+  const [addresses, setAddresses] = useState([]);
+  const [addressNotice, setAddressNotice] = useState("");
   const [cart, setCart] = useState(EMPTY_CART);
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState("");
@@ -315,16 +317,18 @@ function App() {
   }
 
   async function loadAccount(accessToken) {
-    const [serverProfile, serverCart, serverOrders, serverChat] =
+    const [serverProfile, serverCart, serverOrders, serverChat, serverAddresses] =
       await Promise.all([
         apiRequest("/auth/profile", accessToken),
         apiRequest("/cart", accessToken),
         apiRequest("/orders/history", accessToken).catch(() => []),
         apiRequest("/voice/history", accessToken).catch(() => []),
+        apiRequest("/auth/addresses", accessToken),
       ]);
     setProfile(serverProfile);
     setProfileDraft(profileDraftFrom(serverProfile));
     setCart(serverCart);
+    setAddresses(Array.isArray(serverAddresses) ? serverAddresses : []);
     setOrderHistory(Array.isArray(serverOrders) ? serverOrders : []);
     if (Array.isArray(serverChat)) {
       setChatHistoryRows(serverChat);
@@ -417,7 +421,15 @@ function App() {
       });
       setProfile(updated);
       setProfileDraft(profileDraftFrom(updated));
-      setSettingsOpen(false);
+      try {
+        const savedAddresses = await apiRequest("/auth/addresses", token);
+        setAddresses(Array.isArray(savedAddresses) ? savedAddresses : []);
+        setSettingsOpen(false);
+      } catch (addressError) {
+        setAddressNotice(
+          `Preferences were saved, but saved addresses could not refresh: ${friendlyError(addressError)}`,
+        );
+      }
       void loadContextualSuggestions(token, weatherMode, updated.city);
     } catch (requestError) {
       setNotice(friendlyError(requestError));
@@ -659,12 +671,127 @@ function App() {
     }
   }
 
-  function signOut() {
+  async function refreshAddressData() {
+    const [savedAddresses, serverProfile] = await Promise.all([
+      apiRequest("/auth/addresses", token),
+      apiRequest("/auth/profile", token),
+    ]);
+    setAddresses(Array.isArray(savedAddresses) ? savedAddresses : []);
+    setProfile(serverProfile);
+    setProfileDraft((current) => ({
+      ...current,
+      address: serverProfile.address ?? "",
+    }));
+  }
+
+  async function addSavedAddress({ label, address }) {
+    setBusy(true);
+    setAddressNotice("");
+    try {
+      const savedAddress = await apiRequest("/auth/addresses", token, {
+        method: "POST",
+        body: { label, address },
+      });
+      setAddresses((current) => [...current, savedAddress]);
+      if (savedAddress.is_default) {
+        setProfile((current) => ({ ...current, address: savedAddress.address }));
+        setProfileDraft((current) => ({
+          ...current,
+          address: savedAddress.address,
+        }));
+      }
+      setAddressNotice("Saved address added.");
+      return true;
+    } catch (requestError) {
+      setAddressNotice(friendlyError(requestError));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function setDefaultAddress(addressId) {
+    setBusy(true);
+    setAddressNotice("");
+    try {
+      const selected = await apiRequest(
+        `/auth/addresses/${addressId}/default`,
+        token,
+        {
+          method: "POST",
+        },
+      );
+      setAddresses((current) =>
+        current.map((address) => ({
+          ...address,
+          is_default: address.id === selected.id,
+        })),
+      );
+      setProfile((current) => ({ ...current, address: selected.address }));
+      setProfileDraft((current) => ({
+        ...current,
+        address: selected.address,
+      }));
+      setAddressNotice("Default delivery address updated.");
+    } catch (requestError) {
+      setAddressNotice(friendlyError(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSavedAddress(addressId) {
+    setBusy(true);
+    setAddressNotice("");
+    try {
+      await apiRequest(`/auth/addresses/${addressId}`, token, {
+        method: "DELETE",
+      });
+    } catch (requestError) {
+      setAddressNotice(friendlyError(requestError));
+      setBusy(false);
+      return;
+    }
+
+    const removedAddress = addresses.find((address) => address.id === addressId);
+    const remaining = addresses.filter((address) => address.id !== addressId);
+    if (removedAddress?.is_default && remaining.length > 0) {
+      remaining[0] = { ...remaining[0], is_default: true };
+    }
+    setAddresses(remaining);
+    if (removedAddress?.is_default) {
+      const nextAddress = remaining[0]?.address ?? "";
+      setProfile((current) => ({ ...current, address: nextAddress || null }));
+      setProfileDraft((current) => ({ ...current, address: nextAddress }));
+    }
+    try {
+      await refreshAddressData();
+      setAddressNotice("Saved address removed.");
+    } catch (requestError) {
+      setAddressNotice(
+        `Address was removed, but saved addresses could not refresh: ${friendlyError(requestError)}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signOut() {
+    let revocationFailed = false;
+    if (token) {
+      try {
+        await apiRequest("/auth/logout", token, { method: "POST" });
+      } catch {
+        revocationFailed = true;
+      }
+    }
     suggestionRequestRef.current += 1;
     setToken(null);
     setAuthMode("login");
     setProfile(EMPTY_PROFILE);
     setProfileDraft(profileDraftFrom(EMPTY_PROFILE));
+    setAddresses([]);
+    setAddressNotice("");
     setCart(EMPTY_CART);
     setMessages([]);
     setToolCalls([]);
@@ -688,6 +815,11 @@ function App() {
     navigate("/");
     threadIdRef.current =
       globalThis.crypto?.randomUUID?.() ?? `thread-${Date.now()}`;
+    if (revocationFailed) {
+      setError(
+        "You are signed out on this device, but Twiggy could not revoke the token. Sign out again when you are connected.",
+      );
+    }
   }
 
   // Shared group link can be opened by friends without signing in
@@ -1127,8 +1259,13 @@ function App() {
       <SettingsDrawer
         open={settingsOpen}
         profileDraft={profileDraft}
+        addresses={addresses}
+        addressNotice={addressNotice}
         onDraftChange={setProfileDraft}
         onSave={saveProfile}
+        onAddAddress={addSavedAddress}
+        onSetDefaultAddress={setDefaultAddress}
+        onDeleteAddress={deleteSavedAddress}
         weatherMode={weatherMode}
         onWeatherChange={(nextWeather) => {
           setWeatherMode(nextWeather);

@@ -4,8 +4,9 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from twiggy.models import Cart, Dish, Group, GroupItem, Restaurant, User
-from twiggy.services.cart import add_to_cart, view_cart
+from twiggy.guardrails import allergen_check, diet_check, restaurant_open_check
+from twiggy.models import Dish, Group, GroupItem, Restaurant, User
+from twiggy.services.cart import add_items_to_cart, view_cart
 from twiggy.services.errors import ServiceError
 
 
@@ -108,6 +109,7 @@ def get_group_by_share_code(db: Session, share_code: str) -> dict[str, Any]:
 def add_group_item_by_share_code(
     db: Session,
     share_code: str,
+    user: User,
     *,
     dish_id: str,
     added_by: str,
@@ -128,8 +130,16 @@ def add_group_item_by_share_code(
     if dish is None:
         raise ServiceError("dish_not_found", "Dish not found.", 404)
     restaurant = db.get(Restaurant, dish.restaurant_id)
-    if restaurant is None or not restaurant.is_open:
-        raise ServiceError("restaurant_closed", "This restaurant is currently closed.", 409)
+    if restaurant is None:
+        raise ServiceError("restaurant_not_found", "Restaurant not found.", 404)
+    for violation in (
+        restaurant_open_check(restaurant),
+        diet_check(dish, user),
+        allergen_check(dish, user),
+    ):
+        if violation is not None:
+            status_code = 409 if violation.code == "restaurant_closed" else 422
+            raise ServiceError(violation.code, violation.message, status_code)
 
     existing_items = db.scalars(
         select(GroupItem).where(GroupItem.group_id == group.id)
@@ -146,6 +156,7 @@ def add_group_item_by_share_code(
     item = GroupItem(
         group_id=group.id,
         dish_id=dish.id,
+        added_by_user_id=user.id,
         added_by=friend_name[:80],
         quantity=quantity,
         unit_price=dish.price,
@@ -164,12 +175,9 @@ def sync_group_to_cart(db: Session, user: User, group_id: int) -> dict[str, Any]
     ).all()
     if not items:
         return view_cart(db, user.id)
-    cart = db.scalar(select(Cart).where(Cart.user_id == user.id))
-    if cart is not None:
-        cart.items = []
-        cart.restaurant_id = None
-        cart.total = 0
-        db.commit()
-    for item in items:
-        add_to_cart(db, user, item.dish_id, item.quantity)
-    return view_cart(db, user.id)
+    return add_items_to_cart(
+        db,
+        user,
+        [(item.dish_id, item.quantity, []) for item in items],
+        replace_existing=True,
+    )

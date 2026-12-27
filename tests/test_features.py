@@ -3,9 +3,10 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from twiggy.models import AccessToken, Dish, Restaurant, User
+from twiggy.models import AccessToken, Dish, GroupItem, Restaurant, User
 from tests.test_agent import _run_agent_turns, _run_transcript
 
 
@@ -126,7 +127,7 @@ def test_shared_group_order_flow_and_sync_to_cart(
     client: TestClient,
     db_session: Session,
 ) -> None:
-    _, token = _setup_user_and_menu(db_session, diet="nonveg")
+    user, token = _setup_user_and_menu(db_session, diet="nonveg")
     created = client.post(
         "/groups",
         json={"name": "Team Lunch", "city": "Chennai"},
@@ -144,10 +145,16 @@ def test_shared_group_order_flow_and_sync_to_cart(
     added = client.post(
         f"/groups/shared/{share_code}/items",
         json={"dish_id": "D9802", "added_by": "Alex", "quantity": 2},
+        headers={"Authorization": f"Bearer {token}"},
     )
     assert added.status_code == 200
     assert added.json()["total"] == 640
     assert added.json()["items"][0]["added_by"] == "Alex"
+    group_item = db_session.scalar(
+        select(GroupItem).where(GroupItem.group_id == group["id"])
+    )
+    assert group_item is not None
+    assert group_item.added_by_user_id == user.id
 
     synced = client.post(
         f"/groups/{group['id']}/sync-cart",
@@ -157,6 +164,126 @@ def test_shared_group_order_flow_and_sync_to_cart(
     assert synced.json()["total"] == 640
     assert synced.json()["items"][0]["dish_id"] == "D9802"
     assert synced.json()["items"][0]["quantity"] == 2
+
+
+def test_shared_group_view_is_public_but_contributions_require_profile_checks(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _, host_token = _setup_user_and_menu(db_session, diet="nonveg")
+    created = client.post(
+        "/groups",
+        json={"name": "Profile checks", "city": "Chennai"},
+        headers={"Authorization": f"Bearer {host_token}"},
+    )
+    share_code = created.json()["share_code"]
+    assert client.get(f"/groups/shared/{share_code}").status_code == 200
+    assert client.post(
+        f"/groups/shared/{share_code}/items",
+        json={"dish_id": "D9801", "added_by": "Guest", "quantity": 1},
+    ).status_code == 401
+
+    from twiggy.auth import create_access_token, hash_password
+
+    veg_member = User(
+        email=f"veg-member-{uuid4().hex}@example.test",
+        password_hash=hash_password("correct-horse-battery"),
+        diet="veg",
+        allergens=[],
+        city="Chennai",
+    )
+    veg_token, veg_token_hash = create_access_token()
+    db_session.add(veg_member)
+    db_session.flush()
+    db_session.add(AccessToken(user_id=veg_member.id, token_hash=veg_token_hash))
+    db_session.commit()
+
+    diet_block = client.post(
+        f"/groups/shared/{share_code}/items",
+        json={"dish_id": "D9802", "added_by": "Veg member", "quantity": 1},
+        headers={"Authorization": f"Bearer {veg_token}"},
+    )
+    assert diet_block.status_code == 422
+    assert "diet_conflict" in str(diet_block.json())
+
+    allergen_dish = Dish(
+        id="D9803",
+        restaurant_id="R980",
+        name="Nutty Grill Chicken",
+        veg_type="nonveg",
+        jain_friendly=False,
+        spice_level=2,
+        allergens=["peanut"],
+        price=240,
+        prep_minutes=15,
+        rating=4.2,
+    )
+    db_session.add(allergen_dish)
+    db_session.commit()
+    veg_member.diet = "nonveg"
+    veg_member.allergens = ["peanut"]
+    db_session.commit()
+
+    allergen_block = client.post(
+        f"/groups/shared/{share_code}/items",
+        json={"dish_id": "D9803", "added_by": "Allergic member", "quantity": 1},
+        headers={"Authorization": f"Bearer {veg_token}"},
+    )
+    assert allergen_block.status_code == 422
+    assert "allergen_conflict" in str(allergen_block.json())
+    assert db_session.scalar(
+        select(GroupItem).where(GroupItem.group_id == created.json()["id"])
+    ) is None
+
+
+def test_group_sync_guardrail_failure_keeps_the_host_cart_unchanged(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _, host_token = _setup_user_and_menu(db_session, diet="veg")
+    host_headers = {"Authorization": f"Bearer {host_token}"}
+    assert client.post(
+        "/cart/items",
+        headers=host_headers,
+        json={"dish_id": "D9801", "quantity": 1},
+    ).status_code == 201
+    group = client.post(
+        "/groups",
+        headers=host_headers,
+        json={"name": "Guarded group", "city": "Chennai"},
+    ).json()
+
+    from twiggy.auth import create_access_token, hash_password
+
+    member = User(
+        email=f"nonveg-member-{uuid4().hex}@example.test",
+        password_hash=hash_password("correct-horse-battery"),
+        diet="nonveg",
+        allergens=[],
+        city="Chennai",
+    )
+    member_token, member_token_hash = create_access_token()
+    db_session.add(member)
+    db_session.flush()
+    db_session.add(AccessToken(user_id=member.id, token_hash=member_token_hash))
+    db_session.commit()
+    added = client.post(
+        f"/groups/shared/{group['share_code']}/items",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"dish_id": "D9802", "added_by": "Member", "quantity": 1},
+    )
+    assert added.status_code == 200
+
+    sync = client.post(
+        f"/groups/{group['id']}/sync-cart",
+        headers=host_headers,
+    )
+
+    assert sync.status_code == 422
+    cart = client.get("/cart", headers=host_headers).json()
+    assert [(item["dish_id"], item["quantity"]) for item in cart["items"]] == [
+        ("D9801", 1)
+    ]
 
 
 def test_order_history_and_chat_history_persistence(

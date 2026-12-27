@@ -21,12 +21,15 @@ export default function SharedGroupPage({
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
-  async function loadShared(code) {
+  async function loadShared(code, accessToken = token) {
     if (!code) return;
     setBusy(true);
     setError("");
     try {
-      const data = await apiRequest(`/groups/shared/${encodeURIComponent(code)}`, null);
+      const data = await apiRequest(
+        `/groups/shared/${encodeURIComponent(code)}`,
+        accessToken,
+      );
       setSharedGroup(data);
       if (!selectedDishId && data.available_dishes?.length) {
         setSelectedDishId(data.available_dishes[0].dish_id);
@@ -40,20 +43,24 @@ export default function SharedGroupPage({
 
   useEffect(() => {
     if (shareCode) {
-      void loadShared(shareCode);
+      void loadShared(shareCode, token);
     }
-  }, [shareCode]);
+  }, [shareCode, token]);
 
   async function submitFriendItem(event) {
     event.preventDefault();
     if (!friendName.trim() || !selectedDishId) return;
+    if (!token) {
+      setError("Sign in to add a dish. Your saved diet and allergy profile will be checked.");
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
     try {
       const updated = await apiRequest(
         `/groups/shared/${encodeURIComponent(shareCode)}/items`,
-        null,
+        token,
         {
           method: "POST",
           body: {
@@ -89,7 +96,7 @@ export default function SharedGroupPage({
             )}
           </div>
           <button type="button" className="btn btn-secondary" onClick={onBack}>
-            Open Twiggy
+            {token ? "Open Twiggy" : "Sign in to add"}
           </button>
         </header>
 
@@ -98,41 +105,52 @@ export default function SharedGroupPage({
 
         {sharedGroup && (
           <>
-            <form className="settings-form" onSubmit={submitFriendItem}>
-              <label htmlFor="grp-friend-name">Your name</label>
-              <input
-                id="grp-friend-name"
-                required
-                maxLength={80}
-                placeholder="Your name"
-                value={friendName}
-                onChange={(e) => setFriendName(e.target.value)}
-              />
-              <label htmlFor="grp-dish">Dish</label>
-              <select
-                id="grp-dish"
-                value={selectedDishId}
-                onChange={(e) => setSelectedDishId(e.target.value)}
-              >
-                {(sharedGroup.available_dishes ?? []).map((dish) => (
-                  <option key={dish.dish_id} value={dish.dish_id}>
-                    {dish.name} — {dish.restaurant_name} ({money(dish.price)})
-                  </option>
-                ))}
-              </select>
-              <label htmlFor="grp-qty">Quantity</label>
-              <input
-                id="grp-qty"
-                type="number"
-                min="1"
-                max="50"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary" disabled={busy}>
-                {busy ? "Adding…" : "Add to group"}
-              </button>
-            </form>
+            {token ? (
+              <>
+                <p className="muted">
+                  Each addition is checked against your saved diet and allergy profile.
+                </p>
+                <form className="settings-form" onSubmit={submitFriendItem}>
+                  <label htmlFor="grp-friend-name">Your name</label>
+                  <input
+                    id="grp-friend-name"
+                    required
+                    maxLength={80}
+                    placeholder="Your name"
+                    value={friendName}
+                    onChange={(e) => setFriendName(e.target.value)}
+                  />
+                  <label htmlFor="grp-dish">Dish</label>
+                  <select
+                    id="grp-dish"
+                    value={selectedDishId}
+                    onChange={(e) => setSelectedDishId(e.target.value)}
+                  >
+                    {(sharedGroup.available_dishes ?? []).map((dish) => (
+                      <option key={dish.dish_id} value={dish.dish_id}>
+                        {dish.name} — {dish.restaurant_name} ({money(dish.price)})
+                      </option>
+                    ))}
+                  </select>
+                  <label htmlFor="grp-qty">Quantity</label>
+                  <input
+                    id="grp-qty"
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={quantity}
+                    onChange={(e) => setQuantity(e.target.value)}
+                  />
+                  <button type="submit" className="btn btn-primary" disabled={busy}>
+                    {busy ? "Adding…" : "Add to group"}
+                  </button>
+                </form>
+              </>
+            ) : (
+              <p className="inline-notice notice-warning" role="status">
+                You can view this shared list. Sign in, then reopen this link to add a dish.
+              </p>
+            )}
 
             <h2 className="section-heading">Added items ({sharedGroup.items.length})</h2>
             <ul className="orders-list">

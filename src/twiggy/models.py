@@ -34,6 +34,34 @@ class User(Base):
     city: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
+class UserAddress(Base):
+    __tablename__ = "user_addresses"
+    __table_args__ = (
+        Index(
+            "uq_user_addresses_default",
+            "user_id",
+            unique=True,
+            postgresql_where=text("is_default = true"),
+            sqlite_where=text("is_default = 1"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", name="fk_user_addresses_user_id_users"),
+        nullable=False,
+        index=True,
+    )
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    address: Mapped[str] = mapped_column(String(500), nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+
 class AccessToken(Base):
     __tablename__ = "access_tokens"
 
@@ -257,6 +285,11 @@ class GroupItem(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     group_id: Mapped[int] = mapped_column(ForeignKey("order_groups.id"), nullable=False, index=True)
     dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"), nullable=False, index=True)
+    added_by_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", name="fk_order_group_items_added_by_user_id_users"),
+        nullable=True,
+        index=True,
+    )
     added_by: Mapped[str] = mapped_column(String(80), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     unit_price: Mapped[int] = mapped_column(Integer, nullable=False)
