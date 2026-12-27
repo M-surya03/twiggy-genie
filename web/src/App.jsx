@@ -8,6 +8,7 @@ import ReviewOrderSheet from "./components/ReviewOrderSheet.jsx";
 import SettingsDrawer from "./components/SettingsDrawer.jsx";
 import SharedGroupPage from "./components/SharedGroupPage.jsx";
 import Sidebar from "./components/Sidebar.jsx";
+import SuggestionsPage from "./components/SuggestionsPage.jsx";
 import SuggestionRow from "./components/SuggestionRow.jsx";
 import ToolActivityLine from "./components/ToolActivityLine.jsx";
 import TrackingBar from "./components/TrackingBar.jsx";
@@ -31,6 +32,14 @@ const EMPTY_PROFILE = {
   budget: null,
   address: "",
 };
+const SUPPORTED_SUGGESTION_CITIES = [
+  "Bengaluru",
+  "Mumbai",
+  "Delhi",
+  "Hyderabad",
+  "Chennai",
+  "Pune",
+];
 
 function profileDraftFrom(profile) {
   return {
@@ -85,6 +94,9 @@ function readRoute() {
   if (path === "/orders") {
     return { view: "orders", groupCode: null };
   }
+  if (path === "/suggestions") {
+    return { view: "suggestions", groupCode: null };
+  }
   if (path === "/group") {
     return { view: "group", groupCode: null };
   }
@@ -107,6 +119,8 @@ function App() {
   const [lastOptions, setLastOptions] = useState([]);
   const [contextualSuggestions, setContextualSuggestions] = useState([]);
   const [suggestionContext, setSuggestionContext] = useState(null);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState("");
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [recentOrder, setRecentOrder] = useState(null);
   const [orderUpdates, setOrderUpdates] = useState([]);
@@ -130,6 +144,7 @@ function App() {
   const chatInputRef = useRef(null);
   const conversationRef = useRef(null);
   const recognitionRef = useRef(null);
+  const suggestionRequestRef = useRef(0);
   const threadIdRef = useRef(
     globalThis.crypto?.randomUUID?.() ?? `thread-${Date.now()}`,
   );
@@ -236,18 +251,37 @@ function App() {
     if (!accessToken) {
       return;
     }
+    const requestId = ++suggestionRequestRef.current;
+    const requestedCity = String(cityOverride ?? "").trim();
+    const supportedCity = SUPPORTED_SUGGESTION_CITIES.find(
+      (city) => city.toLowerCase() === requestedCity.toLowerCase(),
+    );
+    setContextualSuggestions([]);
+    setSuggestionContext(null);
+    setSuggestionsError("");
+    if (!supportedCity) {
+      setSuggestionsLoading(false);
+      setSuggestionsError(
+        requestedCity
+          ? `${requestedCity} is not supported. Suggestions are available for ${SUPPORTED_SUGGESTION_CITIES.join(", ")}.`
+          : `Add a supported city in Food preferences: ${SUPPORTED_SUGGESTION_CITIES.join(", ")}.`,
+      );
+      return;
+    }
+    setSuggestionsLoading(true);
     const params = new URLSearchParams({ hour: String(new Date().getHours()) });
     if (weather && weather !== "auto") {
       params.set("weather", weather);
     }
-    if (cityOverride) {
-      params.set("city", cityOverride);
-    }
+    params.set("city", supportedCity);
     try {
       const payload = await apiRequest(
         `/catalog/suggestions?${params.toString()}`,
         accessToken,
       );
+      if (requestId !== suggestionRequestRef.current) {
+        return;
+      }
       setSuggestionContext(payload.context ?? null);
       const mapped = (payload.results ?? [])
         .map(normalizeSuggestion)
@@ -255,7 +289,16 @@ function App() {
         .slice(0, 5);
       setContextualSuggestions(mapped);
     } catch (err) {
-      console.error("[Twiggy suggestions]", err);
+      if (requestId === suggestionRequestRef.current) {
+        setSuggestionsError(friendlyError(err));
+        if (import.meta.env.DEV) {
+          console.error("[Twiggy suggestions]", err);
+        }
+      }
+    } finally {
+      if (requestId === suggestionRequestRef.current) {
+        setSuggestionsLoading(false);
+      }
     }
   }
 
@@ -443,7 +486,10 @@ function App() {
           setStreamingText(receivedText);
         } else if (eventName === "done") {
           completed = true;
-          const replyText = limitSentences(receivedText || data.message || "");
+          const rawReply = receivedText || data.message || "";
+          const replyText = rawReply.includes("Order preview:")
+            ? displayMessage(rawReply)
+            : limitSentences(rawReply);
           setMessages((existing) => [
             ...existing,
             { role: "assistant", content: replyText },
@@ -454,9 +500,7 @@ function App() {
             .map(normalizeSuggestion)
             .filter(Boolean)
             .slice(0, 5);
-          if (options.length > 0) {
-            setLastOptions(options);
-          }
+          setLastOptions(options);
           if (data.placed_order) {
             setRecentOrder(data.placed_order);
             setReviewOpen(false);
@@ -532,11 +576,21 @@ function App() {
     }
   }
 
-  function handleAddSuggestion(option) {
+  function handleFindSuggestion(option) {
     if (!option || busy) {
       return;
     }
-    sendMessage(null, `I want ${option.name_untrusted}`);
+    if (route.view === "suggestions") {
+      navigate("/");
+    }
+    sendMessage(null, option.name_untrusted);
+  }
+
+  function handleSelectSuggestion(_option, index) {
+    if (busy) {
+      return;
+    }
+    sendMessage(null, String(index + 1));
   }
 
   function toggleListening() {
@@ -606,6 +660,7 @@ function App() {
   }
 
   function signOut() {
+    suggestionRequestRef.current += 1;
     setToken(null);
     setAuthMode("login");
     setProfile(EMPTY_PROFILE);
@@ -615,6 +670,9 @@ function App() {
     setToolCalls([]);
     setLastOptions([]);
     setContextualSuggestions([]);
+    setSuggestionContext(null);
+    setSuggestionsLoading(false);
+    setSuggestionsError("");
     setPendingConfirmation(null);
     setRecentOrder(null);
     setOrderHistory([]);
@@ -795,7 +853,7 @@ function App() {
   }
 
   function handleShowSuggestions() {
-    navigate("/");
+    navigate("/suggestions");
     setLastOptions([]);
     void loadContextualSuggestions(token, weatherMode, profile.city);
   }
@@ -812,8 +870,7 @@ function App() {
     navigate("/");
   }
 
-  const visibleSuggestions =
-    lastOptions.length > 0 ? lastOptions : contextualSuggestions;
+  const visibleSuggestions = lastOptions;
   const displayedMessages = dedupeClarifyingMessages(messages);
   const activeCount = plateCount(cart);
   const activeToolRunning = toolCalls.some((c) => c.status === "running");
@@ -860,7 +917,23 @@ function App() {
       </header>
 
       <main className="agent-main">
-        <section className="chat-column" aria-label="Conversation with Genie">
+      {route.view === "suggestions" ? (
+        <SuggestionsPage
+          profile={profile}
+          context={suggestionContext}
+          options={contextualSuggestions}
+          loading={suggestionsLoading}
+          error={suggestionsError}
+          busy={busy}
+          onRefresh={() =>
+            void loadContextualSuggestions(token, weatherMode, profile.city)
+          }
+          onEditPreferences={() => setSettingsOpen(true)}
+          onSelect={handleFindSuggestion}
+          onOpenDetail={(dish) => setSelectedDish(dish)}
+        />
+      ) : (
+      <section className="chat-column" aria-label="Conversation with Genie">
           <TrackingBar
             order={recentOrder}
             updates={orderUpdates}
@@ -952,7 +1025,7 @@ function App() {
                 options={visibleSuggestions}
                 reason={lastOptions.length === 0 ? suggestionContext?.reason : null}
                 busy={busy}
-                onSelect={handleAddSuggestion}
+                onSelect={handleSelectSuggestion}
                 onOpenDetail={(dish) => setSelectedDish(dish)}
               />
             )}
@@ -1036,6 +1109,7 @@ function App() {
             </form>
           </div>
         </section>
+        )}
 
         {activeCount > 0 && (
           <PlatePanel

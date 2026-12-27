@@ -18,7 +18,13 @@ export function formatEta(minutes) {
 }
 
 export function itemName(item) {
-  return item?.name_untrusted ?? item?.name ?? item?.dish_name ?? "Dish";
+  return (
+    item?.name_untrusted ??
+    item?.dish_name_untrusted ??
+    item?.name ??
+    item?.dish_name ??
+    "Dish"
+  );
 }
 
 export function restaurantName(item) {

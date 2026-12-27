@@ -21,12 +21,12 @@ export default function SettingsDrawer({
     >
       <div className="settings-drawer">
         <header className="sheet-header">
-          <h2 id="settings-drawer-title">Favourite dishes</h2>
+          <h2 id="settings-drawer-title">Food preferences</h2>
           <button
             type="button"
             className="btn-link"
             onClick={onClose}
-            aria-label="Close favourite dishes"
+            aria-label="Close food preferences"
           >
             Close
           </button>

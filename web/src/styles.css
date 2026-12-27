@@ -813,6 +813,190 @@ h3 {
   border-top: 1px solid var(--hairline);
 }
 
+.suggestions-page {
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 24px 4px 32px;
+}
+
+.suggestions-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.suggestions-page-header h1 {
+  margin: 0 0 6px;
+}
+
+.suggestions-page-header .muted {
+  margin: 0;
+}
+
+.suggestion-eyebrow {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.suggestions-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.suggestion-preferences {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0 8px;
+}
+
+.suggestion-preference {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.suggestion-preference dt {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.suggestion-preference dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.suggestion-context-reason {
+  margin: 8px 0 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.suggestion-page-list {
+  display: grid;
+  gap: 12px;
+}
+
+.suggestion-page-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.suggestion-page-card-content {
+  min-width: 0;
+}
+
+.suggestion-page-dish-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggestion-page-dish-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.suggestion-page-price-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.suggestion-rule-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.suggestion-rule-list li {
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.suggestion-listed-allergens {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.suggestion-page-add {
+  flex: 0 0 auto;
+}
+
+.suggestion-page-empty {
+  padding: 32px 0;
+}
+
+.suggestion-page-empty h2 {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+}
+
+.suggestion-page-empty p {
+  color: var(--muted);
+}
+
+.suggestion-page-skeletons {
+  display: grid;
+  gap: 12px;
+}
+
+.suggestion-page-skeleton {
+  display: grid;
+  gap: 10px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.suggestion-page-skeleton span {
+  display: block;
+  width: 62%;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--hairline);
+}
+
+.suggestion-page-skeleton span:first-child {
+  width: 42%;
+  height: 20px;
+}
+
+.suggestion-page-skeleton span:last-child {
+  width: 78%;
+}
+
 .suggestion-reason {
   margin: 0 0 12px;
   color: var(--muted);
@@ -1515,6 +1699,33 @@ h3 {
     min-height: 0;
     flex: 1 1 0;
     overflow: hidden;
+  }
+
+  .suggestions-page {
+    overflow-y: auto;
+    padding: 16px 0 24px;
+  }
+
+  .suggestions-page-header {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .suggestions-page-actions {
+    width: 100%;
+  }
+
+  .suggestion-preferences {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .suggestion-page-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .suggestion-page-add {
+    min-width: 110px;
   }
 
   .conversation-stream {

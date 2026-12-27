@@ -34,7 +34,7 @@ export default function SuggestionRow({ options, onSelect, onOpenDetail, busy, r
     <section className="suggestion-section" aria-label="Dish suggestions">
       {reason && <p className="suggestion-reason">{reason}</p>}
       <div className="suggestion-row" role="list">
-        {normalized.map((option) => (
+        {normalized.map((option, index) => (
           <article
             className="suggestion-tile"
             key={`${option.dish_id}-${option.restaurant_id}`}
@@ -60,9 +60,9 @@ export default function SuggestionRow({ options, onSelect, onOpenDetail, busy, r
               type="button"
               className="btn btn-secondary suggestion-add-btn"
               disabled={busy}
-              onClick={() => onSelect(option)}
+              onClick={() => onSelect(option, index)}
             >
-              Add
+              <span>{index + 1}.</span> Choose
             </button>
           </article>
         ))}

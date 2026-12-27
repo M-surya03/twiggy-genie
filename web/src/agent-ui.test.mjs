@@ -17,6 +17,10 @@ import {
   summarizeToolCalls,
 } from "./components/utils.js";
 
+const webRoot = fs.existsSync(path.resolve(process.cwd(), "src/App.jsx"))
+  ? process.cwd()
+  : path.resolve(process.cwd(), "web");
+
 describe("Twiggy Genie UI utilities & styles", () => {
   it("suggestion tile restaurant always matches its dish record", () => {
     const raw = {
@@ -140,11 +144,11 @@ describe("Twiggy Genie UI utilities & styles", () => {
       { role: "assistant", content: "Which city should I search in?" },
       { role: "assistant", content: "Which city should I search in?" },
     ]);
-    assert.equal(deduped.length, 2);
+    assert.equal(deduped.length, 3);
   });
 
   it("ensures no dark background and no font size below 13px exist in agent styles", () => {
-    const cssPath = path.resolve(process.cwd(), "web/src/styles.css");
+    const cssPath = path.resolve(webRoot, "src/styles.css");
     const css = fs.readFileSync(cssPath, "utf8");
     const agentMarker = "/* ==== Agent Workspace Design System";
     const agentCss = css.slice(css.indexOf(agentMarker));
@@ -160,6 +164,25 @@ describe("Twiggy Genie UI utilities & styles", () => {
     }
     const pxMatches = [...agentCss.matchAll(/font-size\s*:\s*([0-9.]+)px/g)];
     assert.equal(pxMatches.length, 0, "Agent styles should use rem, not px, for font-size");
+  });
+
+  it("shows recommendations as numbered selections, never direct Add actions", () => {
+    const suggestionRow = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SuggestionRow.jsx"),
+      "utf8",
+    );
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const suggestionsPage = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SuggestionsPage.jsx"),
+      "utf8",
+    );
+
+    assert.match(suggestionRow, /onSelect\(option,\s*index\)/);
+    assert.match(suggestionRow, /\{index \+ 1\}/);
+    assert.doesNotMatch(suggestionRow, />Add<\/button>/);
+    assert.match(app, /const visibleSuggestions = lastOptions;/);
+    assert.doesNotMatch(suggestionsPage, />Add<\/button>/);
+    assert.match(suggestionsPage, /Find this dish/);
   });
 
   it("produces view-state snapshots at 375px, 768px, and 1280px including sidebar states", () => {

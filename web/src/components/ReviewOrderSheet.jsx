@@ -20,7 +20,11 @@ export default function ReviewOrderSheet({
     return null;
   }
 
-  const items = Array.isArray(cart?.items) ? cart.items : [];
+  const items = Array.isArray(pendingConfirmation?.items)
+    ? pendingConfirmation.items
+    : Array.isArray(cart?.items)
+      ? cart.items
+      : [];
   const total = Number(pendingConfirmation?.total ?? cart?.total ?? 0);
   const etaText = formatEta(pendingConfirmation?.eta_minutes);
   const expired = isPreviewExpired(pendingConfirmation);
@@ -60,6 +64,18 @@ export default function ReviewOrderSheet({
         </ul>
 
         <dl className="review-facts">
+          {Number.isFinite(Number(pendingConfirmation?.subtotal)) && (
+            <div>
+              <dt>Subtotal</dt>
+              <dd className="tabular">{money(pendingConfirmation.subtotal)}</dd>
+            </div>
+          )}
+          {Number.isFinite(Number(pendingConfirmation?.delivery_fee)) && (
+            <div>
+              <dt>Delivery fee</dt>
+              <dd className="tabular">{money(pendingConfirmation.delivery_fee)}</dd>
+            </div>
+          )}
           <div>
             <dt>Total</dt>
             <dd className="tabular">{money(total)}</dd>

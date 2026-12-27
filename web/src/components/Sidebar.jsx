@@ -208,7 +208,7 @@ export default function Sidebar({
       <ul className="sidebar-list sidebar-bottom">
         {BOTTOM_NAV_ITEMS.map((item) => {
           const isCurrent = item.id === "suggestions"
-            ? activeView === "chat" && !activeThreadId
+            ? activeView === "suggestions"
             : item.id === activeView;
           return (
             <li key={item.id}>
