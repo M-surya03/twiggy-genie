@@ -87,10 +87,13 @@ eligibility and checkout safety.
 
 ## Data model from PostgreSQL `\d`
 
-The column types and nullability below come from `psql \d` against the
-configured PostgreSQL database. `PK` means primary key; `FK` names the
-database foreign key. Defaults and unique indexes are included where shown by
-`\d`.
+Unchanged column types and nullability below come from `psql \d` against the
+configured PostgreSQL database at revision `e1b8c4f2a901`. Columns marked
+"added by `92f6c0a04b1d`" and the revised confirmation nullability were
+verified by upgrading, downgrading, and re-upgrading an isolated PostgreSQL
+test database. The configured database was not migrated. `PK` means primary
+key; `FK` names a database foreign key. Defaults and unique indexes are
+included where shown by `\d`.
 
 ### `access_tokens`
 
@@ -123,32 +126,39 @@ Stores a user's cart as JSON and tracks its lifecycle and restaurant.
 | `restaurant_id` | `character varying(8)` | yes | FK → `restaurants.id` | Restaurant selected for the cart. |
 | `status` | `character varying(24)` | no; default `open` | Partial unique index permits one open cart per user. | Cart state. |
 
-### `checkout_confirmations`
+### `checkout_confirmations` (after migration `92f6c0a04b1d`)
 
-Stores a one-use checkout token hash and the data it confirms.
+Stores one-use checkout token hashes and, after migration, preserved legacy
+order confirmations. Fields used only by the checkout flow are nullable so
+the migrated legacy rows can be represented without inventing checkout data.
 
 | Column | Type | Nullable | Key or constraint | Meaning |
 | --- | --- | --- | --- | --- |
 | `id` | `integer` | no | PK | Confirmation row identifier. |
 | `user_id` | `integer` | no | FK → `users.id` | Confirming user. |
-| `cart_id` | `integer` | no | FK → `carts.id` | Confirmed cart. |
+| `cart_id` | `integer` | yes; added by `92f6c0a04b1d` | FK → `carts.id` | Confirmed cart; null for migrated legacy rows. |
 | `order_id` | `integer` | yes | FK → `orders.id` | Order created from this confirmation. |
-| `token_hash` | `character varying(64)` | no | Unique | Hash of the raw confirmation token. |
-| `snapshot_hash` | `character varying(64)` | no | — | Hash binding user, cart snapshot, total, and expiry. |
-| `total` | `integer` | no | — | Confirmed total. |
-| `eta_minutes` | `integer` | no | — | Previewed ETA. |
-| `eta_lat` | `double precision` | no | — | Latitude used in the preview. |
-| `eta_lng` | `double precision` | no | — | Longitude used in the preview. |
-| `expires_at` | `timestamp with time zone` | no | — | Expiry time. |
+| `token_hash` | `character varying(64)` | yes; nullable after `92f6c0a04b1d` | Unique when non-null | Hash of the raw confirmation token. |
+| `snapshot_hash` | `character varying(64)` | yes; nullable after `92f6c0a04b1d` | — | Hash binding user, cart snapshot, total, and expiry. |
+| `total` | `integer` | yes; nullable after `92f6c0a04b1d` | — | Confirmed total. |
+| `eta_minutes` | `integer` | yes; nullable after `92f6c0a04b1d` | — | Previewed ETA. |
+| `eta_lat` | `double precision` | yes; nullable after `92f6c0a04b1d` | — | Latitude used in the preview. |
+| `eta_lng` | `double precision` | yes; nullable after `92f6c0a04b1d` | — | Longitude used in the preview. |
+| `expires_at` | `timestamp with time zone` | yes; nullable after `92f6c0a04b1d` | — | Expiry time. |
 | `used_at` | `timestamp with time zone` | yes | — | Consumption time, if placed. |
 | `created_at` | `timestamp with time zone` | no | — | Creation time. |
 | `budget_limit` | `integer` | yes | — | Effective requested budget limit. |
+| `legacy_confirmation_id` | `integer` | yes; added by `92f6c0a04b1d` | Unique partial index when non-null | Original ID for a row copied from the pre-migration `confirmations` table. |
 
-### `confirmations`
+Before migration `92f6c0a04b1d`, the configured database also has this
+separate table. The migration copies its rows into `checkout_confirmations`
+and drops it; it has not yet been applied to the configured database.
 
-Stores the order confirmation status exposed by the REST confirmation route.
-This is separate from the hashed, expiring checkout token in
-`checkout_confirmations`.
+### `confirmations` (pre-migration table)
+
+This table exists in the configured database at revision `e1b8c4f2a901`.
+It is removed by migration `92f6c0a04b1d`; its records are preserved in
+`checkout_confirmations.legacy_confirmation_id`.
 
 | Column | Type | Nullable | Key or constraint | Meaning |
 | --- | --- | --- | --- | --- |
@@ -272,6 +282,8 @@ Stores current order state, checkout JSON snapshot, and delivery estimate.
 | `next_transition_at` | `timestamp with time zone` | yes; indexed | — | Persisted simulator due time. |
 | `delivery_address` | `character varying(500)` | yes | — | Address snapshot. |
 | `confirmation_id` | `integer` | yes | Unique partial index when non-null; no FK in inspected schema. | `checkout_confirmations.id` value associated by the service. |
+| `delivery_address_snapshot` | `character varying(500)` | yes; added by `92f6c0a04b1d` | — | Address copied at placement; existing orders are not backfilled. |
+| `restaurant_name_snapshot` | `character varying(160)` | yes; added by `92f6c0a04b1d` | — | Restaurant name copied at placement; existing orders are not backfilled. |
 
 ### `restaurants`
 
@@ -308,7 +320,8 @@ Stores account credentials as a hash and user ordering preferences.
 
 ### Relationships and duplicated snapshots
 
-The ER diagram draws only foreign keys shown by `psql \d`:
+The ER diagram shows the schema after migration `92f6c0a04b1d` and draws only
+foreign keys verified by `psql \d`:
 
 ```mermaid
 erDiagram
@@ -318,8 +331,6 @@ erDiagram
     users ||--o{ checkout_confirmations : confirms
     carts ||--o{ checkout_confirmations : previewed
     orders o|--o{ checkout_confirmations : linked_order
-    users ||--o{ confirmations : confirms
-    orders ||--o{ confirmations : has_confirmation
     users ||--o{ conversation_messages : writes
     orders o|--o{ conversation_messages : relates_to
     dishes ||--o{ dish_allergens : tagged_with
@@ -340,13 +351,22 @@ No database foreign key connects `orders.confirmation_id` to
 `checkout_confirmations.id`; the service assigns the ID and the database
 enforces only uniqueness for non-null values.
 
-Order item names and unit prices are snapshotted in `order_items`; order
-history builds normalized line items from that table. `orders.details` also
-stores a checkout JSON snapshot with item IDs, quantities, and prices, and the
-order-detail API returns it. The normalized `order_items` rows are
-authoritative for line-item history; `details` preserves the checkout
-snapshot. The database enforces at least one `order_items` row per order with
-a deferred trigger.
+New order item names, restaurant names, and unit prices are snapshotted in
+`order_items`; order history reads normalized lines from that table when they
+exist. `orders.details` also stores a checkout JSON snapshot with item IDs,
+quantities, and prices, and the order-detail API returns it. These are
+duplicate representations for new orders. Seven of the ten orders found in
+the configured database had no `order_items` rows, so there is no normalized
+line-item record to treat as authoritative for those legacy orders. The
+migration does not backfill them. The database enforces at least one
+`order_items` row per order with a deferred trigger.
+
+`orders.delivery_address`, the new `delivery_address_snapshot` column, and
+`orders.details` can each contain an address copy. New placements write the
+dedicated snapshot and JSON snapshot; pre-existing rows are not backfilled.
+`restaurant_name_snapshot` is an order-level copy in addition to the
+restaurant name in `order_items`. The order-detail API continues to return
+`details`; the dedicated columns preserve explicit snapshots for new orders.
 
 The database has both `dishes.allergens` (`json`) and `dish_allergens`
 (normalized rows). They are populated from the dish dataset, but code paths
@@ -354,11 +374,12 @@ read both representations: catalog SQL filtering uses `dish_allergens`, while
 cart and checkout checks use `dishes.allergens`. TODO: reconcile these copies
 or document an explicit synchronization guarantee.
 
-The `confirmations` table is still written during placement and read by
-`GET /orders/{order_id}/confirmation`; it is not the hashed checkout token
-table. No table or column in the inspected schema could be confirmed as
-unused legacy data. TODO: verify which existing live orders are test evidence
-and why they are retained.
+After migration, placement writes the used checkout row instead of a separate
+`confirmations` row. `GET /orders/{order_id}/confirmation` reads that row and
+returns the preserved legacy ID for migrated records. The migration keeps the
+old IDs and confirmed state; it does not invent legacy cart, token, total, ETA,
+or expiry values. The configured database has not yet been migrated, so its
+legacy `confirmations` table remains until that migration is applied.
 
 ## Decision log
 
@@ -397,4 +418,5 @@ claiming an option was formally evaluated.
   is stopped.
 
 Last verified: 2026-12-27; source commit
-`78069feec03979413097e6f791ec6c95a239802e`; Alembic head `e1b8c4f2a901`.
+`57f66934c2238ea6cb130b39377255e845f6164e`; code Alembic head
+`92f6c0a04b1d`; configured database revision `e1b8c4f2a901`.
