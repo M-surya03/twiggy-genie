@@ -58,9 +58,10 @@ backend. The Render service plan was also not verified.
    LangGraph interrupt. A total above ₹2,000 requires a second confirmation.
 7. **Place the order.** After explicit confirmation, `place_order` hashes the
    ID and verifies ownership, expiry, single use, current cart snapshot, total,
-   and restaurant availability. It writes the order, line-item snapshots,
-   initial event, and confirmation record in one transaction. It marks the
-   cart ordered and consumes the checkout confirmation.
+   ETA, delivery coordinates, and restaurant availability. It writes the
+   order, line-item snapshots, initial event, and confirmation record in one
+   transaction. It marks the cart ordered and consumes the checkout
+   confirmation.
 8. **Advance status.** `simulator.py` polls persisted `next_transition_at`
    values and writes transitions to `order_events`. `GET
    /orders/{order_id}/events` streams owned events as SSE and resumes from
@@ -80,7 +81,7 @@ functions, so a client cannot bypass a rule by changing its wording.
 | High-value confirmation | `guardrails.high_value_check`; totals greater than ₹2,000 need a second confirmation. | `test_high_value_confirmation_rules`; `test_high_value_order_requires_second_confirmation`. |
 | Restaurant is open | `guardrails.restaurant_open_check`; catalog, cart, preview, and placement. | `test_restaurant_open_rules`; `test_cart_rejects_closed_restaurants_and_allergen_dishes`. |
 | Restaurant text is untrusted | `guardrails.sanitise_for_model` escapes text and wraps it in an untrusted-data boundary. | `test_sanitiser_wraps_all_eight_injected_dataset_descriptions`; `test_injected_restaurant_text_cannot_change_orders_or_address`. |
-| Confirmation binding and replay | `services/orders.py` stores a token hash and snapshot hash; placement checks current state and consumes the token. | `test_place_order_is_atomic_and_confirmation_cannot_be_reused`; `test_place_rejects_cart_changed_after_preview`. |
+| Confirmation binding and replay | `services/orders.py` stores a token hash and snapshot hash; placement checks cart, total, ETA, delivery coordinates, expiry, and ownership before consuming the token. | `test_place_order_is_atomic_and_confirmation_cannot_be_reused`; `test_place_rejects_confirmation_from_another_user`; `test_expired_confirmation_is_rejected`; `test_place_rejects_changed_eta_after_preview`. |
 
 The prompt tells the model how to use results, but only service checks enforce
 eligibility and checkout safety.
@@ -139,7 +140,7 @@ the migrated legacy rows can be represented without inventing checkout data.
 | `cart_id` | `integer` | yes; added by `92f6c0a04b1d` | FK → `carts.id` | Confirmed cart; null for migrated legacy rows. |
 | `order_id` | `integer` | yes | FK → `orders.id` | Order created from this confirmation. |
 | `token_hash` | `character varying(64)` | yes; nullable after `92f6c0a04b1d` | Unique when non-null | Hash of the raw confirmation token. |
-| `snapshot_hash` | `character varying(64)` | yes; nullable after `92f6c0a04b1d` | — | Hash binding user, cart snapshot, total, and expiry. |
+| `snapshot_hash` | `character varying(64)` | yes; nullable after `92f6c0a04b1d` | — | Hash binding user, cart snapshot, total, ETA, delivery coordinates, and expiry. |
 | `total` | `integer` | yes; nullable after `92f6c0a04b1d` | — | Confirmed total. |
 | `eta_minutes` | `integer` | yes; nullable after `92f6c0a04b1d` | — | Previewed ETA. |
 | `eta_lat` | `double precision` | yes; nullable after `92f6c0a04b1d` | — | Latitude used in the preview. |
@@ -391,7 +392,7 @@ claiming an option was formally evaluated.
 | --- | --- | --- | --- |
 | MCP over Streamable HTTP | REST-only tool interface or separate MCP deployment are alternatives; formal evaluation is not recorded. | Official Python MCP SDK mounted in FastAPI using Streamable HTTP. | MCP tools share the same service functions and authenticated user context. |
 | Bearer tokens rather than OAuth | OAuth is not implemented; formal comparison is not recorded. | Random bearer tokens; store SHA-256 hashes. | Current REST and MCP middleware resolve the same user token without accepting a tool-supplied user ID. |
-| Confirmation IDs | Direct placement without preview is rejected by the implemented flow; other alternatives are not recorded. | Short-lived random confirmation token; store hash and checkout snapshot hash. | Bind confirmation to user, cart contents, total, and expiry; reject replay and stale cart. |
+| Confirmation IDs | Direct placement without preview is rejected by the implemented flow; other alternatives are not recorded. | Short-lived random confirmation token; store hash and checkout snapshot hash. | Bind confirmation to user, cart contents, total, ETA, delivery coordinates, and expiry; reject replay and stale cart. |
 | Order snapshots | Keeping only current catalog references is an alternative; formal comparison is not recorded. | Save dish and restaurant names and unit price in `order_items`. | Preserve the purchased description if catalog labels or prices later change. |
 | LangGraph interrupt | Other orchestration choices are not recorded. | Pause at a graph interrupt between preview and placement. | The agent waits for explicit user confirmation before invoking placement. |
 | Persisted order schedule | In-memory-only timers are not recorded as a formal alternative. | Persist `next_transition_at`; poll due database rows. | The due time survives process restarts. A running application process is still required to advance orders; this is not an external serverless scheduler. |
@@ -418,5 +419,5 @@ claiming an option was formally evaluated.
   is stopped.
 
 Last verified: 2026-12-27; source commit
-`57f66934c2238ea6cb130b39377255e845f6164e`; code Alembic head
+`799e0e7620fb3d6aa90f03b7fec4d05289fa0584`; code Alembic head
 `92f6c0a04b1d`; configured database revision `e1b8c4f2a901`.

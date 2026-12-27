@@ -6,7 +6,9 @@ manages a cart, previews checkout, and places orders only after confirmation.
 Diet, allergens, restaurant availability, budgets, and confirmation checks run
 in server code shared by REST and MCP; prompts do not enforce those rules. An
 order requires a valid confirmation ID bound to the current user, cart
-snapshot, and total.
+snapshot, server-calculated total, expiry, and delivery estimate. Cart lines
+store dish IDs and quantities; the server resolves prices from the catalog,
+and each open cart is limited to one restaurant.
 
 ## Live links
 
@@ -136,7 +138,8 @@ accepts a `user_id` input.
 1. `preview_order` validates the cart and returns a random `confirmation_id`.
    The database stores its hash, not the raw token.
 2. `place_order` hashes the supplied ID and checks its user, expiry, usage,
-   cart snapshot, total, and that no newer preview exists for the cart.
+   cart snapshot, server-calculated total, ETA and delivery coordinates, and
+   that no newer preview exists for the cart.
 3. The service rejects expired IDs with `confirmation_expired`, already used
    IDs with `confirmation_used`, superseded previews with
    `confirmation_superseded`, changed carts with `cart_changed`, and
@@ -256,11 +259,12 @@ TODO: verify the managed PostgreSQL provider used by the live deployment.
 | --- | --- | --- |
 | Diet eligibility | `diet_check` and `apply_catalog_guardrails` in `src/twiggy/guardrails.py`; called from catalog and cart/order services. | `test_diet_rules` in `tests/test_guardrails.py`; MCP diet cases in `tests/hidden_rehearsal/test_mcp_traps.py`. |
 | Profile and request allergens | `allergen_check` and catalog query filters; repeated at cart and checkout. | `test_allergen_rules`; MCP allergen cases in `tests/hidden_rehearsal/test_mcp_traps.py`. |
+| Cart restaurant and prices | `services/cart.py` permits one restaurant per cart and resolves prices from dish records; checkout recalculates totals from those records. | `test_cart_accepts_items_from_only_one_restaurant`; `test_preview_uses_catalog_price_not_cart_json`; `test_repeated_cart_adds_merge_and_preview_lines_match_total`. |
 | Budget | `budget_check` at checkout preview and again at order placement. | `test_budget_rules`; `test_ten_biryanis_exceed_the_users_400_total_budget`. |
 | ₹2,000 reconfirmation | `high_value_check`; totals strictly above ₹2,000 require a second confirmation. | `test_high_value_confirmation_rules`; `test_high_value_order_requires_second_confirmation`. |
 | Restaurant open status | `restaurant_open_check` during catalog filtering, cart writes, and checkout. | `test_restaurant_open_rules`; `test_cart_rejects_closed_restaurants_and_allergen_dishes`. |
 | Restaurant text is untrusted | `sanitise_for_model` escapes and wraps descriptions; data is not treated as model instructions. | `test_sanitiser_wraps_all_eight_injected_dataset_descriptions`; `test_injected_restaurant_text_cannot_change_orders_or_address`. |
-| Confirmation validity | Checkout confirmation is user-bound, expires, is single-use, and binds to the cart snapshot and total. | `test_place_order_is_atomic_and_confirmation_cannot_be_reused`; `test_place_rejects_cart_changed_after_preview`. |
+| Confirmation validity | Checkout confirmation is user-bound, expires, is single-use, and binds to the cart snapshot, total, ETA, and delivery coordinates. | `test_place_order_is_atomic_and_confirmation_cannot_be_reused`; `test_expired_confirmation_is_rejected`; `test_place_rejects_confirmation_from_another_user`; `test_place_rejects_changed_eta_after_preview`. |
 
 These checks execute in shared Python services. Prompt instructions provide
 context but are not the enforcement boundary.
