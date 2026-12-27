@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
@@ -22,9 +23,19 @@ from twiggy.routes.voice_routes import router as voice_router
 from twiggy.services.errors import ServiceError
 from twiggy.simulator import run_order_simulator
 
+_LOGGER = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+    eval_enabled = (
+        settings.app_env == "production" and settings.enable_eval_endpoint
+    )
+    _LOGGER.info(
+        "eval endpoint: %s (app_env=%s)",
+        "enabled" if eval_enabled else "disabled",
+        settings.app_env,
+    )
     mcp_app = create_mcp_app()
     mcp_mount.app = mcp_app
     async with mcp_app.router.lifespan_context(mcp_app):
