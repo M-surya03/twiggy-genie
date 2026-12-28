@@ -1760,36 +1760,44 @@ function App() {
           >
             {messages.length === 0 && !streamingText && (
               <div className="welcome-block">
-                <p className="welcome-kicker">Twiggy AI concierge</p>
-                <h1>What are you in the mood for?</h1>
+                <h1>What sounds good?</h1>
                 <p>
-                  Tell me a craving, budget, or occasion. I’ll narrow the city’s
-                  menus to a short, preference-aware shortlist.
+                  Tell me what you’re craving and I’ll find options that match
+                  your preferences.
                 </p>
                 <div className="quick-prompts">
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="quick-prompt"
                     onClick={() => sendMessage(null, "list available")}
                   >
-                    <Compass size={17} strokeWidth={1.8} aria-hidden="true" />
-                    See what’s open
+                    <Compass size={19} strokeWidth={1.8} aria-hidden="true" />
+                    <span>
+                      <strong>Explore nearby</strong>
+                      <small>See what’s open</small>
+                    </span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="quick-prompt"
                     onClick={() => sendMessage(null, "Find something spicy")}
                   >
-                    <Flame size={17} strokeWidth={1.8} aria-hidden="true" />
-                    Something spicy
+                    <Flame size={19} strokeWidth={1.8} aria-hidden="true" />
+                    <span>
+                      <strong>Something spicy</strong>
+                      <small>Find bold flavours</small>
+                    </span>
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary"
+                    className="quick-prompt"
                     onClick={() => sendMessage(null, "Find something quick")}
                   >
-                    <Clock3 size={17} strokeWidth={1.8} aria-hidden="true" />
-                    Under 30 minutes
+                    <Clock3 size={19} strokeWidth={1.8} aria-hidden="true" />
+                    <span>
+                      <strong>Quick delivery</strong>
+                      <small>Under 30 minutes</small>
+                    </span>
                   </button>
                 </div>
               </div>
