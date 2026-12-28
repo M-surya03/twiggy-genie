@@ -1,0 +1,227 @@
+import { useEffect, useRef, useState } from "react";
+import { useSession } from "../state/session";
+import { api } from "../lib/api";
+import DishRow from "./DishRow";
+import { useCart } from "../state/cart";
+import Plate from "./Plate";
+
+const starters = [
+  "Find dinner ready in 30 minutes",
+  "Show me vegetarian options",
+];
+
+export default function ChatWelcome() {
+  const session = useSession();
+  const { cart } = useCart() || {};
+  const [draft, setDraft] = useState("");
+  const [sent, setSent] = useState("");
+  const [listening, setListening] = useState(false);
+  const [voiceSupported, setVoiceSupported] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const [results, setResults] = useState([]);
+  const [searchState, setSearchState] = useState("idle");
+  const [searchError, setSearchError] = useState("");
+  const recognitionRef = useRef(null);
+  const voiceBaseRef = useRef("");
+  const textareaRef = useRef(null);
+
+  const resizeTextarea = (element) => {
+    if (!element) return;
+    element.style.height = "36px";
+    const contentHeight = element.scrollHeight - 10;
+    element.style.height = `${Math.min(Math.max(contentHeight, 36), 120)}px`;
+  };
+
+  useEffect(() => {
+    if (!draft) resizeTextarea(textareaRef.current);
+  }, [draft]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    setVoiceSupported(Boolean(SpeechRecognition));
+    if (!SpeechRecognition) return undefined;
+
+    const recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = true;
+    recognition.lang = "en-IN";
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        transcript += event.results[index][0]?.transcript || "";
+      }
+      const base = voiceBaseRef.current;
+      setDraft(`${base}${base && transcript && !/\s$/.test(base) ? " " : ""}${transcript}`);
+    };
+    recognition.onend = () => setListening(false);
+    recognition.onerror = () => setListening(false);
+    recognitionRef.current = recognition;
+    return () => recognition.abort();
+  }, []);
+
+  const toggleVoice = () => {
+    const recognition = recognitionRef.current;
+    if (!recognition) return;
+    if (listening) {
+      recognition.stop();
+      setListening(false);
+      return;
+    }
+    try {
+      voiceBaseRef.current = draft;
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+    }
+  };
+
+  const send = async () => {
+    if (!draft.trim()) return;
+    const query = draft.trim();
+    setSent(query);
+    setDraft("");
+    setSearchState("loading");
+    setSearchError("");
+    setResults([]);
+    try {
+      const params = new URLSearchParams({ query });
+      const response = await api(`/catalog/search?${params.toString()}`);
+      setResults(Array.isArray(response) ? response : []);
+      setSearchState("success");
+    } catch (error) {
+      setSearchError(error.message);
+      setSearchState("error");
+    }
+  };
+
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(now);
+  const date = new Intl.DateTimeFormat(undefined, { month: "long", day: "numeric", year: "numeric" }).format(now);
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(now);
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const profileName =
+    session?.user?.name ||
+    session?.user?.full_name ||
+    (typeof session?.user?.email === "string" ? session.user.email.split("@")[0] : "");
+  const displayName = profileName
+    ? profileName.charAt(0).toUpperCase() + profileName.slice(1)
+    : "Alex";
+
+  return (
+    <main className="chat-page">
+      <section className="chat-stage">
+        <div className="chat-stage__heading">
+          <p className="chat-stage__datetime">{weekday} · {date} · {time}</p>
+          <h1>{greeting}, {displayName}.</h1>
+        </div>
+
+        {!sent && (
+          <div className="conversation-empty">
+            <div className="conversation-empty__mark" aria-hidden="true">T</div>
+            <p>Where should we begin?</p>
+            <div className="suggestion-pills" aria-label="Starter prompts">
+              {starters.map((starter) => (
+                <button type="button" key={starter} onClick={() => setDraft(starter)}>{starter}</button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {sent && (
+          <div className="conversation-thread" role="log" aria-live="polite">
+            <div className="conversation-message conversation-message--user">
+              <p>{sent}</p>
+            </div>
+            {searchState === "loading" && <p className="chat-search-status">Searching nearby dishes…</p>}
+            {searchState === "error" && <p className="chat-search-status" role="alert">{searchError}</p>}
+            {searchState === "success" && results.length === 0 && <p className="chat-search-status">No dishes matched that search.</p>}
+            {results.length > 0 && (
+              <div className="chat-results" aria-label="Dish results">
+                {results.slice(0, 6).map((result, index) => (
+                  <DishRow key={result?.dish?.id || index} result={result} />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      <aside className="chat-aside" aria-label="Today's context">
+        {cart?.items?.length > 0 ? <Plate cart={cart} /> : (
+        <div className="context-card">
+          <div className="context-card__top">
+            <span>For tonight</span>
+            <button type="button" aria-label="More options">•••</button>
+          </div>
+          <div className="context-card__plate" aria-hidden="true">
+            <span className="context-card__ring" />
+            <span className="context-card__leaf">⌁</span>
+          </div>
+          <h3>Dinner inspiration</h3>
+          <p>Based on your veg preference and Bengaluru location.</p>
+          <button type="button" className="context-card__action">Explore nearby <span>→</span></button>
+        </div>
+        )}
+        <div className="mini-status">
+          <span className="mini-status__dot" />
+          <div><strong>Genie is ready</strong><small>Personalised suggestions enabled</small></div>
+        </div>
+      </aside>
+
+      <form
+        className="composer"
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+      >
+        <label htmlFor="chat-draft">Ask Genie anything</label>
+        <div className="composer__box">
+          <textarea
+            ref={textareaRef}
+            id="chat-draft"
+            rows={1}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              resizeTextarea(event.target);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                send();
+              }
+            }}
+            placeholder="Ask Genie anything..."
+            aria-label="Message Genie"
+          />
+          <div className="composer__tools">
+            <button type="button" aria-label="Attach">＋</button>
+            {voiceSupported && (
+              <button
+                type="button"
+                className={`composer__voice ${listening ? "is-listening" : ""}`}
+                onClick={toggleVoice}
+                aria-label={listening ? "Stop voice input" : "Start voice input"}
+                title={listening ? "Stop voice input" : "Voice input"}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="9" y="3" width="6" height="11" rx="3" />
+                  <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7" />
+                </svg>
+              </button>
+            )}
+            <button type="submit" disabled={!draft.trim()} aria-label="Send message">↑</button>
+          </div>
+        </div>
+        <p>Genie can make mistakes. Check restaurant details before ordering.</p>
+      </form>
+    </main>
+  );
+}
