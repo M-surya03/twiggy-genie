@@ -1399,21 +1399,12 @@ async def act_node(
 
     if intent_type == "search":
         top_options = options[:5]
-        lines = []
-        for idx, item in enumerate(top_options, start=1):
-            dish_item = item["dish"]
-            rest_item = item["restaurant"]
-            eta_value = item.get("eta_minutes")
-            eta_part = f", ETA {eta_value} min" if eta_value is not None else ""
-            veg_label = _diet_label(dish_item.get("veg_type"))
-            diet_part = veg_label or "Diet label unavailable"
-            lines.append(
-                f"{idx}. <untrusted_restaurant_text>{dish_item['name_untrusted']}</untrusted_restaurant_text> "
-                f"({diet_part}) from <untrusted_restaurant_text>{rest_item['name_untrusted']}</untrusted_restaurant_text> "
-                f"- ₹{dish_item['price']}{eta_part}"
-            )
-        header = "Yeh options available hain:\n" if is_hinglish else "Here are available options:\n"
-        menu_text = f"{filter_summary}\n{header}" + "\n".join(lines)
+        count = len(top_options)
+        menu_text = (
+            f"{filter_summary}. {count} options mil gaye; neeche menu dekho aur add karo."
+            if is_hinglish
+            else f"{filter_summary}. I found {count} options below."
+        )
         return {
             "last_options": [_option_from_result(item) for item in top_options],
             "selected_option": None,

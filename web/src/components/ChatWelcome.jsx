@@ -111,12 +111,13 @@ export default function ChatWelcome() {
         body: JSON.stringify({ message: query, thread_id: threadRef.current }),
       });
       await readSse(response, (eventName, payload) => {
-        if (eventName === "token") setAssistantText((text) => text + (payload.text || ""));
+        const stripUntrustedTags = (text) => String(text || "").replace(/<\/?untrusted_restaurant_text>/gi, "");
+        if (eventName === "token") setAssistantText((text) => text + stripUntrustedTags(payload.text));
         if (payload.type === "tool_call") setToolEvents((events) => [...events.filter((event) => event.call_id !== payload.call_id), payload]);
         if (payload.type === "cart") setAssistantText((text) => text);
         if (payload.type === "order") setAssistantText((text) => text);
         if (eventName === "done") {
-          setAssistantText(payload.message || "");
+          setAssistantText(stripUntrustedTags(payload.message));
           const options = Array.isArray(payload.last_options) ? payload.last_options : [];
           setResults(options.map((option) => ({
             dish: { id: option.dish_id, name: option.name_untrusted, veg_type: option.veg_type, price: option.price, spice_level: option.spice_level },

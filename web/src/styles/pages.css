@@ -8,7 +8,13 @@
   padding: 44px clamp(16px, 3vw, 48px) 18px;
   overflow: auto;
 }
-.chat-stage { min-width: 0; }
+.chat-stage {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 18px;
+  scrollbar-gutter: stable;
+}
 .chat-stage__heading { margin: 10px 0 34px; }
 .chat-stage__heading { text-align: center; }
 .chat-stage__heading p {
@@ -322,7 +328,8 @@
   .chat-aside { display: none; }
 }
 @media (max-width: 767px) {
-  .chat-page { height: auto; min-height: calc(100vh - 64px); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; gap: 12px; padding: 18px max(12px, env(safe-area-inset-left)) 12px max(12px, env(safe-area-inset-right)); overflow: visible; }
+  .chat-page { height: calc(100vh - 64px); min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 12px; padding: 18px max(12px, env(safe-area-inset-left)) 12px max(12px, env(safe-area-inset-right)); overflow: hidden; }
+  .chat-stage { overflow-y: auto; padding-bottom: 12px; }
   .chat-stage__heading { margin: 28px 0 20px; }
   .chat-stage__heading { text-align: center; }
   .chat-stage__heading p { margin-bottom: 14px; }
