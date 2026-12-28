@@ -4,6 +4,7 @@ import { api } from "../lib/api";
 import DishRow from "./DishRow";
 import { useCart } from "../state/cart";
 import Plate from "./Plate";
+import { readSse } from "../lib/stream";
 
 const starters = [
   "Find dinner ready in 30 minutes",
@@ -21,6 +22,10 @@ export default function ChatWelcome() {
   const [results, setResults] = useState([]);
   const [searchState, setSearchState] = useState("idle");
   const [searchError, setSearchError] = useState("");
+  const [assistantText, setAssistantText] = useState("");
+  const [toolEvents, setToolEvents] = useState([]);
+  const [streaming, setStreaming] = useState(false);
+  const threadRef = useRef(globalThis.crypto?.randomUUID?.().replaceAll("-", "") || `thread-${Date.now()}`);
   const recognitionRef = useRef(null);
   const voiceBaseRef = useRef("");
   const textareaRef = useRef(null);
@@ -86,17 +91,47 @@ export default function ChatWelcome() {
     const query = draft.trim();
     setSent(query);
     setDraft("");
-    setSearchState("loading");
+    setSearchState("streaming");
     setSearchError("");
     setResults([]);
+    setAssistantText("");
+    setToolEvents([]);
+    setStreaming(true);
+    const baseUrl = import.meta.env.VITE_API_BASE_URL;
+    if (!baseUrl) {
+      setSearchError("Set VITE_API_BASE_URL in the frontend environment.");
+      setSearchState("error");
+      setStreaming(false);
+      return;
+    }
     try {
-      const params = new URLSearchParams({ query });
-      const response = await api(`/catalog/search?${params.toString()}`);
-      setResults(Array.isArray(response) ? response : []);
-      setSearchState("success");
+      const response = await fetch(`${baseUrl}/voice/chat/stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
+        body: JSON.stringify({ message: query, thread_id: threadRef.current }),
+      });
+      await readSse(response, (eventName, payload) => {
+        if (eventName === "token") setAssistantText((text) => text + (payload.text || ""));
+        if (payload.type === "tool_call") setToolEvents((events) => [...events.filter((event) => event.call_id !== payload.call_id), payload]);
+        if (payload.type === "cart") setAssistantText((text) => text);
+        if (payload.type === "order") setAssistantText((text) => text);
+        if (eventName === "done") {
+          setAssistantText(payload.message || "");
+          const options = Array.isArray(payload.last_options) ? payload.last_options : [];
+          setResults(options.map((option) => ({
+            dish: { id: option.dish_id, name: option.name_untrusted, veg_type: option.veg_type, price: option.price, spice_level: option.spice_level },
+            restaurant: { id: option.restaurant_id, name: option.restaurant_name_untrusted },
+            eta_minutes: option.eta_minutes,
+          })));
+          setSearchState("success");
+        }
+        if (eventName === "error") setSearchError(payload.message || "The assistant couldn't complete this request.");
+      });
     } catch (error) {
       setSearchError(error.message);
       setSearchState("error");
+    } finally {
+      setStreaming(false);
     }
   };
 
@@ -138,8 +173,17 @@ export default function ChatWelcome() {
             <div className="conversation-message conversation-message--user">
               <p>{sent}</p>
             </div>
-            {searchState === "loading" && <p className="chat-search-status">Searching nearby dishes…</p>}
+            {streaming && <p className="chat-search-status">Genie is working…</p>}
+            {toolEvents.length > 0 && (
+              <details className="chat-tools">
+                <summary>MCP activity ({toolEvents.length})</summary>
+                {toolEvents.map((event) => (
+                  <p key={event.call_id}><strong>{event.name}</strong> · {event.status}{event.code ? ` · ${event.code}` : ""}</p>
+                ))}
+              </details>
+            )}
             {searchState === "error" && <p className="chat-search-status" role="alert">{searchError}</p>}
+            {assistantText && <p className="chat-answer">{assistantText}</p>}
             {searchState === "success" && results.length === 0 && <p className="chat-search-status">No dishes matched that search.</p>}
             {results.length > 0 && (
               <div className="chat-results" aria-label="Dish results">

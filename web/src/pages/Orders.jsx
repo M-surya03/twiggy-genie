@@ -54,7 +54,24 @@ export default function Orders() {
             <p className="page__eyebrow">Order #{selected.id}</p>
             <h2>{selected.status}</h2>
             {selected.total != null && <strong>₹{selected.total}</strong>}
-            {selected.details?.delivery_address && <p>{selected.details.delivery_address}</p>}
+            {selected.eta_minutes != null && <p>{selected.eta_minutes} min ETA</p>}
+            {(selected.details?.delivery_address || selected.details?.delivery_address_snapshot) && (
+              <p>{selected.details.delivery_address || selected.details.delivery_address_snapshot}</p>
+            )}
+            {Array.isArray(selected.details?.items) && (
+              <div className="order-items">
+                <h3>Items</h3>
+                {selected.details.items.map((item, index) => (
+                  <div className="order-item" key={item.dish_id || index}>
+                    <span>{item.name || item.dish_name || item.dish_id} × {item.quantity}</span>
+                    {item.line_total != null && <strong>₹{item.line_total}</strong>}
+                  </div>
+                ))}
+              </div>
+            )}
+            {Array.isArray(selected.events) && selected.events.length > 0 && (
+              <div className="order-events"><h3>Status history</h3>{selected.events.map((event,index)=><p key={`${event.status}-${index}`}>{event.status}{event.created_at ? ` · ${new Date(event.created_at).toLocaleString()}` : ""}</p>)}</div>
+            )}
             {["PLACED", "ACCEPTED"].includes(selected.status) && <button type="button" onClick={cancel}>Cancel order</button>}
           </section>
         )}
