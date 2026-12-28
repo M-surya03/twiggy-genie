@@ -85,6 +85,17 @@
 .chat-preview__avatar { width: 28px; height: 28px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 50%; background: var(--color-accent-soft); color: var(--color-accent); }
 .chat-preview p { margin: 4px 0 0; }
 .chat-answer { white-space: pre-wrap; line-height: 1.5; }
+.chat-tool-live {
+  width: fit-content;
+  margin: 8px 0;
+  border: 1px solid var(--color-line);
+  border-radius: 999px;
+  background: var(--color-surface);
+  padding: 6px 10px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.chat-tool-live p { margin: 0; }
 .chat-tools { margin: 10px 0; color: var(--color-muted); font-size: var(--text-xs); }
 .chat-tools p { margin: 6px 0 0 16px; }
 .conversation-empty {

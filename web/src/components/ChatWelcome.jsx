@@ -176,7 +176,14 @@ export default function ChatWelcome() {
             </div>
             {streaming && <p className="chat-search-status">Genie is working…</p>}
             {toolEvents.length > 0 && (
-              <details className="chat-tools">
+              <div className="chat-tool-live" aria-live="polite">
+                {toolEvents.map((event) => (
+                  <p key={event.call_id}>MCP · {event.name} · {event.status}</p>
+                ))}
+              </div>
+            )}
+            {toolEvents.length > 0 && (
+              <details className="chat-tools" open>
                 <summary>MCP activity ({toolEvents.length})</summary>
                 {toolEvents.map((event) => (
                   <p key={event.call_id}><strong>{event.name}</strong> · {event.status}{event.code ? ` · ${event.code}` : ""}</p>
@@ -185,7 +192,10 @@ export default function ChatWelcome() {
             )}
             {searchState === "error" && <p className="chat-search-status" role="alert">{searchError}</p>}
             {assistantText && <p className="chat-answer">{assistantText}</p>}
-            {searchState === "success" && results.length === 0 && <p className="chat-search-status">No dishes matched that search.</p>}
+            {searchState === "success" &&
+              results.length === 0 &&
+              toolEvents.some((event) => event.name === "search_restaurants") &&
+              <p className="chat-search-status">No dishes matched that search.</p>}
             {results.length > 0 && (
               <div className="chat-results" aria-label="Dish results">
                 {results.slice(0, 6).map((result, index) => (

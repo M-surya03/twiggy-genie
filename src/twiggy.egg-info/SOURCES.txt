@@ -32,6 +32,7 @@ src/twiggy/routes/group_routes.py
 src/twiggy/routes/order_routes.py
 src/twiggy/routes/voice_routes.py
 src/twiggy/services/__init__.py
+src/twiggy/services/addresses.py
 src/twiggy/services/cart.py
 src/twiggy/services/catalog.py
 src/twiggy/services/errors.py
@@ -39,6 +40,7 @@ src/twiggy/services/groups.py
 src/twiggy/services/history.py
 src/twiggy/services/orders.py
 src/twiggy/services/suggestions.py
+tests/test_addresses.py
 tests/test_agent.py
 tests/test_auth.py
 tests/test_commerce.py
@@ -48,5 +50,6 @@ tests/test_evals.py
 tests/test_features.py
 tests/test_guardrails.py
 tests/test_mcp.py
+tests/test_migrations.py
 tests/test_order_items_guard.py
 tests/test_voice_stream.py

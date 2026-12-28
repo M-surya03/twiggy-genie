@@ -15,6 +15,18 @@ export default function Dropdown({ label, value, options, onChange, className = 
     return () => document.removeEventListener("pointerdown", closeOutside);
   }, []);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      requestAnimationFrame(() => button.current?.focus());
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
+
   const closeAndFocus = () => {
     setOpen(false);
     button.current?.focus();

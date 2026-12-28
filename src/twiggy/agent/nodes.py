@@ -828,14 +828,12 @@ async def parse_intent(
     else:
         intent = _extract_deterministically(text, profile, constraints)
 
-    if (
-        intent.intent in {"clarify", "search"}
-        and not intent.query_keywords
-        and not intent.item_query
-    ):
+    if intent.intent in {"clarify", "search"}:
         deterministic = _extract_deterministically(text, profile, constraints)
-        if deterministic.intent == "search" and (
-            deterministic.query_keywords or deterministic.show_menu
+        if (
+            deterministic.intent == "search"
+            and deterministic.query_keywords
+            and (intent.intent == "clarify" or not intent.query_keywords)
         ):
             intent = deterministic
 
@@ -844,10 +842,14 @@ async def parse_intent(
         re.search(r"\b(?:variety|menu|options)\b", normalized)
     )
     browse_keywords = _extract_keywords(text)
-    if browse_modifier and not browse_keywords and intent.cuisine:
-        browse_keywords = _extract_keywords(intent.cuisine) or [
-            intent.cuisine.casefold()
+    if browse_modifier:
+        browse_keywords = [
+            token
+            for token in re.findall(r"[a-z0-9-]+", normalized)
+            if token not in _FILLER_WORDS
         ]
+        if not browse_keywords and intent.cuisine:
+            browse_keywords = _extract_keywords(intent.cuisine) or [intent.cuisine.casefold()]
     keyword_browse = browse_modifier and bool(browse_keywords)
     explicit_city = _explicit_city(text)
     if explicit_city is not None:
@@ -1272,10 +1274,10 @@ async def act_node(
         if isinstance(veg_filter, bool)
         else (
             True
-            if (intent.get("requested_diet") or constraints.get("requested_diet") or profile.get("diet"))
+            if (intent.get("requested_diet") or constraints.get("requested_diet"))
             in {"veg", "jain"}
             else False
-            if (intent.get("requested_diet") or constraints.get("requested_diet") or profile.get("diet"))
+            if (intent.get("requested_diet") or constraints.get("requested_diet"))
             == "nonveg"
             else None
         )
@@ -1388,23 +1390,33 @@ async def act_node(
                 ),
                 "resume_action": "reply",
             }
+        search_name = search_query or "that dish"
         return {
             "answer": (
-                f"{filter_summary}. Koi dish nahi mili. Price limit badha kar dekhein."
+                f"{filter_summary}. Mujhe '{search_name}' nahi mila."
                 if is_hinglish
-                else f"{filter_summary}. No dishes matched. Try raising the price limit."
+                else f"{filter_summary}. I couldn't find '{search_name}'."
             ),
             "resume_action": "reply",
         }
 
     if intent_type == "search":
         top_options = options[:5]
-        count = len(top_options)
-        menu_text = (
-            f"{filter_summary}. {count} options mil gaye; neeche menu dekho aur add karo."
-            if is_hinglish
-            else f"{filter_summary}. I found {count} options below."
-        )
+        lines = []
+        for idx, item in enumerate(top_options, start=1):
+            dish_item = item["dish"]
+            rest_item = item["restaurant"]
+            eta_value = item.get("eta_minutes")
+            eta_part = f", ETA {eta_value} min" if eta_value is not None else ""
+            veg_label = _diet_label(dish_item.get("veg_type"))
+            diet_part = veg_label or "Diet label unavailable"
+            lines.append(
+                f"{idx}. {dish_item['name_untrusted']} "
+                f"({diet_part}) from {rest_item['name_untrusted']} "
+                f"- ₹{dish_item['price']}{eta_part}"
+            )
+        header = "Yeh options available hain:\n" if is_hinglish else "Here are available options:\n"
+        menu_text = f"{filter_summary}\n{header}" + "\n".join(lines)
         return {
             "last_options": [_option_from_result(item) for item in top_options],
             "selected_option": None,

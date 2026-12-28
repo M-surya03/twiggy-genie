@@ -30,6 +30,7 @@ from twiggy.services.orders import (
     place_order,
     preview_order,
 )
+from twiggy.agent.prompts import GENIE_SYSTEM_PROMPT
 
 _authenticated_user_id: ContextVar[int | None] = ContextVar(
     "twiggy_mcp_user_id",
@@ -353,7 +354,7 @@ def _cart_output(
 
 mcp_server = MCPServer(
     name="twiggy",
-    instructions="Use Twiggy tools to search food, manage a cart, and place orders.",
+    instructions=GENIE_SYSTEM_PROMPT,
 )
 
 

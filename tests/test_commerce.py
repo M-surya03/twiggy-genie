@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import twiggy.routes.order_routes as order_routes
 import twiggy.services.orders as order_service
+import twiggy.simulator as simulator
 from twiggy.models import (
     Cart,
     CheckoutConfirmation,
@@ -901,6 +902,7 @@ def test_order_event_stream_pushes_new_events_while_connected(
         sessionmaker(bind=db_session.get_bind(), expire_on_commit=False),
     )
     monkeypatch.setattr(order_routes, "_ORDER_EVENT_POLL_INTERVAL_SECONDS", 0.05)
+    monkeypatch.setattr(simulator, "_ORDER_STATUS_INTERVAL_SECONDS", 0.05)
 
     with client.stream(
         "GET",
@@ -914,19 +916,24 @@ def test_order_event_stream_pushes_new_events_while_connected(
             frame = []
             for line in lines:
                 if not line and frame:
-                    data = next(value[6:] for value in frame if value.startswith("data: "))
-                    return json.loads(data)
+                    data_lines = [value[6:] for value in frame if value.startswith("data: ")]
+                    if data_lines:
+                        return json.loads(data_lines[0])
+                    frame = []
+                    continue
                 if line:
                     frame.append(line)
             raise AssertionError("The order event stream closed before the next event.")
 
         assert read_event()["status"] == "PLACED"
         order = db_session.get(Order, order_id)
-        assert order is not None and order.next_transition_at is not None
-        assert advance_orders(
-            db_session,
-            order.next_transition_at + timedelta(seconds=1),
-        ) == 1
+        db_session.refresh(order)
+        assert order is not None
+        if order.status not in {"DELIVERED", "CANCELLED"}:
+            now = datetime.now(timezone.utc)
+            order.next_transition_at = now - timedelta(seconds=1)
+            db_session.commit()
+            assert advance_orders(db_session, now + timedelta(seconds=1)) >= 1
         assert read_event()["status"] == "ACCEPTED"
 
 

@@ -1044,7 +1044,7 @@ def test_agent_food_search_returns_numbered_options_without_adding(
     assert search_calls[0]["arguments"]["query"] == "idly"
     assert result["last_options"][0]["dish_id"] == "D9603"
     assert "\n1." in result["answer"]
-    assert "(Non-veg) from" in result["answer"]
+    assert "(Veg) from" in result["answer"]
     assert not any(
         event.get("type") == "tool_call"
         and event.get("name") in {"add_to_cart", "preview_order"}
