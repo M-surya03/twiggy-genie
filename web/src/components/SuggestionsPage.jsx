@@ -1,3 +1,4 @@
+import { RefreshCw, SlidersHorizontal } from "lucide-react";
 import { formatEta, money } from "./utils.js";
 import CatalogFilterBar from "./CatalogFilterBar.jsx";
 import {
@@ -146,6 +147,7 @@ export default function SuggestionsPage({
             ref={editPreferencesRef}
             onClick={onEditPreferences}
           >
+            <SlidersHorizontal size={16} strokeWidth={1.8} aria-hidden="true" />
             Edit preferences
           </button>
           <button
@@ -154,6 +156,7 @@ export default function SuggestionsPage({
             disabled={loading || busy}
             onClick={onRefresh}
           >
+            <RefreshCw size={16} strokeWidth={1.8} aria-hidden="true" />
             {loading ? "Updating…" : "Refresh"}
           </button>
         </div>
@@ -168,8 +171,6 @@ export default function SuggestionsPage({
         />
         <Preference label="Budget" value={budgetLabel} />
       </dl>
-
-      {context?.reason && <p className="suggestion-context-reason">{context.reason}</p>}
 
       <FoodCategoryGrid
         cuisineOptions={cuisineOptions}

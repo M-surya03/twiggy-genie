@@ -1,3 +1,4 @@
+import { ArrowLeft, MapPin, RefreshCw, RotateCcw } from "lucide-react";
 import { money } from "./utils.js";
 
 export default function OrdersPage({ orders, onBack, onTrack, onReorder, onRefresh, busy }) {
@@ -10,9 +11,11 @@ export default function OrdersPage({ orders, onBack, onTrack, onReorder, onRefre
         </div>
         <div className="subpage-actions">
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={onRefresh}>
+            <RefreshCw size={16} strokeWidth={1.8} aria-hidden="true" />
             Refresh
           </button>
           <button type="button" className="btn btn-secondary" onClick={onBack}>
+            <ArrowLeft size={16} strokeWidth={1.8} aria-hidden="true" />
             Back to Genie
           </button>
         </div>
@@ -43,6 +46,7 @@ export default function OrdersPage({ orders, onBack, onTrack, onReorder, onRefre
                 <strong className="tabular">{money(order.total)}</strong>
                 <div className="order-row-actions">
                   <button type="button" className="btn btn-secondary" onClick={() => onTrack(order)}>
+                    <MapPin size={16} strokeWidth={1.8} aria-hidden="true" />
                     Track
                   </button>
                   {order.items?.[0] && (
@@ -52,6 +56,7 @@ export default function OrdersPage({ orders, onBack, onTrack, onReorder, onRefre
                       disabled={busy}
                       onClick={() => onReorder(order.items[0].dish_name)}
                     >
+                      <RotateCcw size={16} strokeWidth={1.8} aria-hidden="true" />
                       Reorder
                     </button>
                   )}

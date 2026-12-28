@@ -14,9 +14,15 @@ export default function ReviewOrderSheet({
   onPlaceOrder,
 }) {
   const [reconfirmChecked, setReconfirmChecked] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     setReconfirmChecked(false);
   }, [open, pendingConfirmation?.confirmation_id]);
+  useEffect(() => {
+    if (!open) return undefined;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [open]);
 
   if (!open) {
     return null;
@@ -29,7 +35,7 @@ export default function ReviewOrderSheet({
       : [];
   const total = Number(pendingConfirmation?.total ?? cart?.total ?? 0);
   const etaText = formatEta(pendingConfirmation?.eta_minutes);
-  const expired = isPreviewExpired(pendingConfirmation);
+  const expired = isPreviewExpired(pendingConfirmation, nowMs);
   const needsReconfirm =
     Boolean(pendingConfirmation?.requires_reconfirmation) || total > 2000;
   const placeEnabled = !busy && canPlaceOrder(pendingConfirmation, reconfirmChecked);

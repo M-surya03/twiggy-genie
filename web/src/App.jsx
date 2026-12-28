@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Clock3,
+  Compass,
+  Flame,
   Menu,
   Mic,
   Send,
@@ -1757,10 +1760,11 @@ function App() {
           >
             {messages.length === 0 && !streamingText && (
               <div className="welcome-block">
-                <h1>What sounds good?</h1>
+                <p className="welcome-kicker">Twiggy AI concierge</p>
+                <h1>What are you in the mood for?</h1>
                 <p>
-                  Tell me what you’re craving, and I’ll check your preferences
-                  before adding anything to your plate.
+                  Tell me a craving, budget, or occasion. I’ll narrow the city’s
+                  menus to a short, preference-aware shortlist.
                 </p>
                 <div className="quick-prompts">
                   <button
@@ -1768,6 +1772,7 @@ function App() {
                     className="btn btn-secondary"
                     onClick={() => sendMessage(null, "list available")}
                   >
+                    <Compass size={17} strokeWidth={1.8} aria-hidden="true" />
                     See what’s open
                   </button>
                   <button
@@ -1775,7 +1780,16 @@ function App() {
                     className="btn btn-secondary"
                     onClick={() => sendMessage(null, "Find something spicy")}
                   >
-                    Something teekha
+                    <Flame size={17} strokeWidth={1.8} aria-hidden="true" />
+                    Something spicy
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => sendMessage(null, "Find something quick")}
+                  >
+                    <Clock3 size={17} strokeWidth={1.8} aria-hidden="true" />
+                    Under 30 minutes
                   </button>
                 </div>
               </div>

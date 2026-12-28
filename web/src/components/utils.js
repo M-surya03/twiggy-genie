@@ -191,7 +191,12 @@ export function isPreviewExpired(pendingConfirmation, nowMs = Date.now()) {
   if (!pendingConfirmation.expires_at) {
     return false;
   }
-  const expiresAt = Date.parse(pendingConfirmation.expires_at);
+  const rawExpiresAt = String(pendingConfirmation.expires_at).trim();
+  const normalizedExpiresAt =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(rawExpiresAt)
+      ? `${rawExpiresAt}Z`
+      : rawExpiresAt;
+  const expiresAt = Date.parse(normalizedExpiresAt);
   if (Number.isNaN(expiresAt)) {
     return false;
   }

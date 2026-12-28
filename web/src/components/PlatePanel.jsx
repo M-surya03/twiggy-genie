@@ -1,3 +1,4 @@
+import { Minus, Plus, Trash2 } from "lucide-react";
 import { formatEta, itemName, money, plateCount, restaurantName } from "./utils.js";
 
 export default function PlatePanel({
@@ -61,7 +62,7 @@ export default function PlatePanel({
                     disabled={pending || item.quantity <= 1}
                     onClick={() => onUpdateQuantity(item, item.quantity - 1)}
                   >
-                    −
+                    <Minus size={14} strokeWidth={2} aria-hidden="true" />
                   </button>
                   <span className="plate-item-quantity tabular">{item.quantity}</span>
                   <button
@@ -71,7 +72,7 @@ export default function PlatePanel({
                     disabled={pending || item.quantity >= 100}
                     onClick={() => onUpdateQuantity(item, item.quantity + 1)}
                   >
-                    +
+                    <Plus size={14} strokeWidth={2} aria-hidden="true" />
                   </button>
                   <button
                     type="button"
@@ -79,6 +80,7 @@ export default function PlatePanel({
                     disabled={pending}
                     onClick={() => onRemoveItem(item)}
                   >
+                    <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
                     Remove
                   </button>
                 </div>

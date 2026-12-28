@@ -87,6 +87,14 @@ describe("Twiggy Genie UI utilities & styles", () => {
 
     const past = new Date(Date.now() - 60_000).toISOString();
     assert.equal(isPreviewExpired({ confirmation_id: "abc123", expires_at: past }), true);
+    const naiveUtcFuture = new Date(Date.now() + 60_000).toISOString().replace(/Z$/, "");
+    assert.equal(
+      isPreviewExpired(
+        { confirmation_id: "abc123", expires_at: naiveUtcFuture },
+        Date.now(),
+      ),
+      false,
+    );
     assert.equal(
       canPlaceOrder({ confirmation_id: "abc123", total: 500, expires_at: past }, true),
       false,
