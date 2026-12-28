@@ -12,9 +12,15 @@ const nav = [
 
 export default function Sidebar({ collapsed, drawerOpen, onCollapse, onClose, closeRef }) {
   const navigate = useNavigate();
-  const { signOut } = useSession();
+  const { signOut, user } = useSession();
+  const email = typeof user?.email === "string" ? user.email : "";
+  const localName = email ? email.split("@")[0].replace(/[._-]+/g," ") : "";
+  const displayName = localName
+    ? localName.split(" ").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")
+    : "User";
+  const initials = displayName.split(" ").map((part) => part.charAt(0)).join("").slice(0,2).toUpperCase();
   const handleSignOut = async () => {
-    try { await api("/auth/logout", { method: "POST" }); } catch {}
+    void api("/auth/logout", { method: "POST" }).catch(() => {});
     signOut();
     navigate("/sign-in", { replace: true });
   };
@@ -62,8 +68,8 @@ export default function Sidebar({ collapsed, drawerOpen, onCollapse, onClose, cl
 
         <div className="sidebar__footer">
           <button type="button" className="profile-chip" onClick={handleSignOut} aria-label="Sign out">
-            <span className="profile-chip__avatar">AM</span>
-            <span className="profile-chip__text"><strong>Alex Morgan</strong><small>alex@example.com</small></span>
+            <span className="profile-chip__avatar">{initials}</span>
+            <span className="profile-chip__text"><strong>{displayName}</strong><small>{email || "Signed in"}</small></span>
             <span aria-hidden="true">Sign out</span>
           </button>
         </div>

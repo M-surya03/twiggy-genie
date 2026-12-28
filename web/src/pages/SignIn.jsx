@@ -48,9 +48,9 @@ export default function SignIn() {
           <h1>Sign in</h1>
           {error && <p role="alert" className="auth-page__error">{error}</p>}
           <label htmlFor="email">Email</label>
-          <input id="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <input id="email" name="email" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
           <label htmlFor="password">Password</label>
-          <input id="password" type="password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required />
+          <input id="password" name="password" type="password" autoComplete="current-password" minLength={8} value={password} onChange={(event) => setPassword(event.target.value)} required />
           <button type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         </form>
       </section>
