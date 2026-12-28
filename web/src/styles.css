@@ -310,10 +310,6 @@ h3 {
   background: var(--page);
 }
 
-.food-category-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .sidebar {
   position: fixed;
   top: 0;
@@ -749,6 +745,9 @@ h3 {
 }
 
 .agent-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   color: var(--text);
   font-size: 1.125rem;
   font-weight: 600;
@@ -815,7 +814,7 @@ h3 {
 }
 
 .welcome-block {
-  padding: 48px 0 16px;
+  padding: clamp(56px, 9vh, 96px) 0 16px;
 }
 
 .welcome-block h1 {
@@ -1081,7 +1080,7 @@ h3 {
 }
 
 .food-category-card {
-  min-height: 72px;
+  min-height: 88px;
   padding: 12px;
   border: 1px solid var(--hairline);
   border-radius: 10px;
@@ -1389,7 +1388,7 @@ h3 {
   position: sticky;
   bottom: 0;
   padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--hairline);
+  border-top: 0;
   background: var(--page);
 }
 
@@ -2088,6 +2087,10 @@ h3 {
 
 /* Tablet (768–1023px): sidebar icon rail 64px, plate collapsible above input */
 @media (max-width: 1023px) and (min-width: 768px) {
+  .food-category-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .menu-toggle-btn {
     display: none;
   }
@@ -2177,6 +2180,10 @@ h3 {
 
 /* Mobile (<768px): hidden sidebar panel with hairline right border, 17px messages, sticky bottom bar */
 @media (max-width: 767px) {
+  .food-category-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   body,
   .msg-body {
     font-size: 1.0625rem;
