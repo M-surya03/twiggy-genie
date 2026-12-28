@@ -5,6 +5,7 @@ import {
   Send,
   SlidersHorizontal,
   Square,
+  Utensils,
 } from "lucide-react";
 
 import { apiRequest, streamGetRequest, streamRequest } from "./lib/api.ts";
@@ -1689,7 +1690,7 @@ function App() {
               navigateToNewChat();
             }}
           >
-            <img src="/assets/twiggy-mark.svg" width="32" height="32" alt="" />
+            <Utensils size={20} strokeWidth={1.8} aria-hidden="true" />
             Twiggy
           </a>
           <p className="pref-line">{preferenceSummary(profile)}</p>
