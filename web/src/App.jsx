@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { apiRequest, streamGetRequest, streamRequest } from "./lib/api.ts";
 import DishDetailSheet from "./components/DishDetailSheet.jsx";
+import CatalogFilterBar from "./components/CatalogFilterBar.jsx";
 import OrdersPage from "./components/OrdersPage.jsx";
 import PlatePanel from "./components/PlatePanel.jsx";
 import ReviewOrderSheet from "./components/ReviewOrderSheet.jsx";
@@ -12,6 +13,26 @@ import SuggestionsPage from "./components/SuggestionsPage.jsx";
 import SuggestionRow from "./components/SuggestionRow.jsx";
 import ToolActivityLine from "./components/ToolActivityLine.jsx";
 import TrackingBar from "./components/TrackingBar.jsx";
+import {
+  EMPTY_CATALOG_FILTERS,
+  activeCatalogFilters,
+  buildCatalogSearchParams,
+  catalogCuisineOptions,
+  resetCatalogSearch,
+  toggleCatalogFilter,
+} from "./components/catalogFilters.js";
+import { buildProfileChanges } from "./components/profilePreferences.js";
+import {
+  getUiStorage,
+  persistUiState,
+  readUiState,
+} from "./components/uiState.js";
+import {
+  DEFAULT_CHAT_ICON,
+  persistChatIconMap,
+  readChatIconMap,
+  setThreadChatIcon,
+} from "./components/chatIcons.js";
 import {
   dedupeClarifyingMessages,
   displayMessage,
@@ -113,6 +134,7 @@ function App() {
   const [profileDraft, setProfileDraft] = useState(profileDraftFrom(EMPTY_PROFILE));
   const [addresses, setAddresses] = useState([]);
   const [addressNotice, setAddressNotice] = useState("");
+  const [profileSaveNotice, setProfileSaveNotice] = useState(null);
   const [cart, setCart] = useState(EMPTY_CART);
   const [messages, setMessages] = useState([]);
   const [message, setMessage] = useState("");
@@ -123,13 +145,28 @@ function App() {
   const [suggestionContext, setSuggestionContext] = useState(null);
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsError, setSuggestionsError] = useState("");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [catalogFilters, setCatalogFilters] = useState(() => ({
+    ...EMPTY_CATALOG_FILTERS,
+  }));
+  const [catalogOptions, setCatalogOptions] = useState([]);
+  const [catalogCuisineChoices, setCatalogCuisineChoices] = useState([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogCoordinates, setCatalogCoordinates] = useState(null);
   const [pendingConfirmation, setPendingConfirmation] = useState(null);
   const [recentOrder, setRecentOrder] = useState(null);
   const [orderUpdates, setOrderUpdates] = useState([]);
   const [trackingState, setTrackingState] = useState("idle");
   const [orderHistory, setOrderHistory] = useState([]);
   const [chatHistoryRows, setChatHistoryRows] = useState([]);
+  const [chatIcons, setChatIcons] = useState(() =>
+    readChatIconMap(getUiStorage()),
+  );
   const [activeThreadId, setActiveThreadId] = useState(null);
+  const [newOrderDialogOpen, setNewOrderDialogOpen] = useState(false);
+  const [newOrderError, setNewOrderError] = useState("");
+  const [pendingConversationDelete, setPendingConversationDelete] = useState(null);
   const [activeGroup, setActiveGroup] = useState(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -137,7 +174,12 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [plateExpanded, setPlateExpanded] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [uiState, setUiState] = useState(() =>
+    readUiState(
+      getUiStorage(),
+      typeof window !== "undefined" ? window.innerWidth : 1024,
+    ),
+  );
   const [reviewOpen, setReviewOpen] = useState(false);
   const [selectedDish, setSelectedDish] = useState(null);
   const [listening, setListening] = useState(false);
@@ -145,8 +187,13 @@ function App() {
 
   const chatInputRef = useRef(null);
   const conversationRef = useRef(null);
+  const sidebarTriggerRef = useRef(null);
+  const settingsTriggerRef = useRef(null);
   const recognitionRef = useRef(null);
   const suggestionRequestRef = useRef(0);
+  const catalogRequestRef = useRef(0);
+  const catalogBaseCacheRef = useRef({ key: "", rows: [] });
+  const pendingDeleteTimerRef = useRef(null);
   const threadIdRef = useRef(
     globalThis.crypto?.randomUUID?.() ?? `thread-${Date.now()}`,
   );
@@ -156,18 +203,102 @@ function App() {
     typeof window !== "undefined" &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
+  const sidebarOpen = uiState.sidebarOpen;
+
+  function setSidebarOpen(nextValue) {
+    setUiState((current) => ({
+      ...current,
+      sidebarOpen:
+        typeof nextValue === "function"
+          ? nextValue(current.sidebarOpen)
+          : nextValue,
+    }));
+  }
+
+  function closeMobileSidebar() {
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(max-width: 767px)").matches
+    ) {
+      setSidebarOpen(false);
+      requestAnimationFrame(() => sidebarTriggerRef.current?.focus());
+    }
+  }
+
+  function openSettings(event) {
+    settingsTriggerRef.current = event?.currentTarget ?? null;
+    setProfileSaveNotice(null);
+    setAddressNotice("");
+    setSettingsOpen(true);
+  }
+
+  function handleProfileDraftChange(nextDraft) {
+    setProfileDraft(nextDraft);
+    if (profileSaveNotice?.type !== "saving") {
+      setProfileSaveNotice(null);
+    }
+  }
+
   function navigate(path) {
-    if (typeof window !== "undefined" && window.location.pathname !== path) {
+    if (
+      typeof window !== "undefined" &&
+      `${window.location.pathname}${window.location.search}` !== path
+    ) {
       window.history.pushState({}, "", path);
     }
-    setSidebarOpen(false);
+    closeMobileSidebar();
     setRoute(readRoute());
+  }
+
+  function navigateToNewChat() {
+    startNewChat();
   }
 
   useEffect(() => {
     const onPopState = () => setRoute(readRoute());
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    persistUiState(getUiStorage(), uiState);
+  }, [uiState]);
+
+  useEffect(() => {
+    persistChatIconMap(getUiStorage(), chatIcons);
+  }, [chatIcons]);
+
+  useEffect(
+    () => () => {
+      if (pendingDeleteTimerRef.current !== null) {
+        window.clearTimeout(pendingDeleteTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        event.key.toLowerCase() === "b" &&
+        window.matchMedia("(min-width: 1024px)").matches
+      ) {
+        const target = event.target;
+        if (
+          target instanceof HTMLElement &&
+          (target.isContentEditable ||
+            ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        setSidebarOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
   useEffect(() => {
@@ -304,6 +435,201 @@ function App() {
     }
   }
 
+  async function loadCatalogResults(
+    query = catalogQuery,
+    filters = catalogFilters,
+    profileOverride = profile,
+    accessToken = token,
+    coordinates = catalogCoordinates,
+    { forceBase = false } = {},
+  ) {
+    if (!accessToken) return;
+
+    const requestId = ++catalogRequestRef.current;
+    const city = String(profileOverride.city ?? "").trim();
+    const normalizedQuery = query.trim();
+    const profileBudget = profileOverride.budget;
+    const baseKey = JSON.stringify([
+      city,
+      normalizedQuery,
+      profileOverride.diet,
+      profileOverride.allergens,
+      profileBudget,
+    ]);
+    const baseParams = buildCatalogSearchParams({
+      query: normalizedQuery,
+      city,
+      profileBudget,
+      filters: EMPTY_CATALOG_FILTERS,
+    });
+    const filteredParams = buildCatalogSearchParams({
+      query: normalizedQuery,
+      city,
+      profileBudget,
+      filters,
+      coordinates,
+    });
+    const hasActiveFilters = activeCatalogFilters(filters, normalizedQuery).some(
+      (filter) => filter.key !== "query",
+    );
+    const fetchRows = async (params) => {
+      const rows = await apiRequest(
+        `/catalog/search?${params.toString()}`,
+        accessToken,
+      );
+      if (!Array.isArray(rows)) {
+        throw new Error("The catalog search response was not a list.");
+      }
+      return rows;
+    };
+
+    setCatalogLoading(true);
+    setCatalogError("");
+    try {
+      const cachedBase =
+        !forceBase && catalogBaseCacheRef.current.key === baseKey
+          ? catalogBaseCacheRef.current.rows
+          : null;
+      const basePromise = cachedBase
+        ? Promise.resolve(cachedBase)
+        : fetchRows(baseParams);
+      const filteredPromise = hasActiveFilters
+        ? fetchRows(filteredParams)
+        : basePromise;
+      const [baseRows, resultRows] = await Promise.all([
+        basePromise,
+        filteredPromise,
+      ]);
+      if (requestId !== catalogRequestRef.current) return;
+
+      catalogBaseCacheRef.current = { key: baseKey, rows: baseRows };
+      setCatalogCuisineChoices(catalogCuisineOptions(baseRows));
+      setCatalogOptions(
+        resultRows.map(normalizeSuggestion).filter(Boolean),
+      );
+    } catch (requestError) {
+      if (requestId === catalogRequestRef.current) {
+        setCatalogError(friendlyError(requestError));
+      }
+    } finally {
+      if (requestId === catalogRequestRef.current) {
+        setCatalogLoading(false);
+      }
+    }
+  }
+
+  function handleCatalogFilterChange(key, value) {
+    const nextFilters = toggleCatalogFilter(catalogFilters, key, value);
+    const needsLocation =
+      key === "max_eta_minutes" && nextFilters.max_eta_minutes === 30;
+    if (needsLocation) {
+      const requestId = ++catalogRequestRef.current;
+      setCatalogLoading(true);
+      setCatalogError("");
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        setCatalogLoading(false);
+        setCatalogError("Location is unavailable in this browser.");
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          if (requestId !== catalogRequestRef.current) return;
+          const coordinates = {
+            lat: position.coords.latitude,
+            lng: position.coords.longitude,
+          };
+          setCatalogCoordinates(coordinates);
+          setCatalogFilters(nextFilters);
+          void loadCatalogResults(
+            catalogQuery,
+            nextFilters,
+            profile,
+            token,
+            coordinates,
+          );
+        },
+        (locationError) => {
+          if (requestId !== catalogRequestRef.current) return;
+          setCatalogLoading(false);
+          const message =
+            locationError.code === 1
+              ? "Location permission was denied. Allow location to use this filter."
+              : locationError.code === 3
+                ? "Location lookup timed out. Try Within 30 min again."
+                : "Could not determine your location. Try again.";
+          setCatalogError(message);
+        },
+        { enableHighAccuracy: false, maximumAge: 60_000, timeout: 10_000 },
+      );
+      return;
+    }
+
+    setCatalogFilters(nextFilters);
+    void loadCatalogResults(
+      catalogQuery,
+      nextFilters,
+      profile,
+      token,
+      catalogCoordinates,
+      {
+        forceBase: !activeCatalogFilters(nextFilters, catalogQuery).some(
+          (filter) => filter.key !== "query",
+        ),
+      },
+    );
+  }
+
+  function handleCatalogSearch() {
+    void loadCatalogResults(
+      catalogQuery,
+      catalogFilters,
+      profile,
+      token,
+      catalogCoordinates,
+      { forceBase: true },
+    );
+  }
+
+  function handleClearCatalogFilters() {
+    const reset = resetCatalogSearch();
+    setCatalogQuery(reset.query);
+    setCatalogFilters(reset.filters);
+    setCatalogCoordinates(null);
+    void loadCatalogResults(
+      reset.query,
+      reset.filters,
+      profile,
+      token,
+      null,
+      { forceBase: true },
+    );
+  }
+
+  function handleRemoveCatalogFilter(key) {
+    if (key === "query") {
+      setCatalogQuery("");
+      void loadCatalogResults(
+        "",
+        catalogFilters,
+        profile,
+        token,
+        catalogCoordinates,
+        { forceBase: true },
+      );
+      return;
+    }
+    const nextFilters = { ...catalogFilters, [key]: null };
+    setCatalogFilters(nextFilters);
+    void loadCatalogResults(
+      catalogQuery,
+      nextFilters,
+      profile,
+      token,
+      catalogCoordinates,
+      { forceBase: true },
+    );
+  }
+
   async function loadOrderHistory(accessToken = token) {
     if (!accessToken) {
       return;
@@ -332,22 +658,38 @@ function App() {
     setOrderHistory(Array.isArray(serverOrders) ? serverOrders : []);
     if (Array.isArray(serverChat)) {
       setChatHistoryRows(serverChat);
-      if (serverChat.length > 0) {
-        const lastThread = serverChat[serverChat.length - 1].thread_id;
-        setActiveThreadId(lastThread);
-        threadIdRef.current = lastThread;
-        void loadThreadPreview(lastThread, accessToken);
+      const requestedThread = new URLSearchParams(window.location.search).get("thread");
+      const requestedRows = requestedThread
+        ? serverChat.filter((entry) => entry.thread_id === requestedThread)
+        : [];
+      if (requestedThread && requestedRows.length > 0) {
+        setActiveThreadId(requestedThread);
+        threadIdRef.current = requestedThread;
+        void loadThreadPreview(requestedThread, accessToken);
         setMessages(
-          serverChat
-            .filter((entry) => entry.thread_id === lastThread)
-            .map((entry) => ({
+          requestedRows.map((entry) => ({
               role: entry.role,
               content: entry.content,
             })),
         );
+      } else {
+        setActiveThreadId(null);
+        threadIdRef.current =
+          globalThis.crypto?.randomUUID?.() ?? `thread-${Date.now()}`;
+        setMessages([]);
       }
     }
     void loadContextualSuggestions(accessToken, weatherMode, serverProfile.city);
+    if (route.view === "suggestions") {
+      void loadCatalogResults(
+        catalogQuery,
+        catalogFilters,
+        serverProfile,
+        accessToken,
+        catalogCoordinates,
+        { forceBase: true },
+      );
+    }
   }
 
   async function loadThreadPreview(threadId, accessToken = token) {
@@ -394,45 +736,61 @@ function App() {
 
   async function saveProfile(event) {
     event.preventDefault();
-    setBusy(true);
-    setNotice("");
-    const budget = profileDraft.budget.trim()
-      ? Number(profileDraft.budget)
-      : null;
-    if (budget !== null && (!Number.isInteger(budget) || budget <= 0)) {
-      setNotice("Budget must be a whole number above zero.");
-      setBusy(false);
+    setProfileSaveNotice(null);
+    const { changes, error: validationError } = buildProfileChanges(
+      profile,
+      profileDraft,
+    );
+    if (validationError) {
+      setProfileSaveNotice({ type: "error", message: validationError });
+      return;
+    }
+    if (Object.keys(changes).length === 0) {
+      setProfileSaveNotice({
+        type: "success",
+        message: "No changes to save.",
+      });
       return;
     }
 
+    setBusy(true);
+    setProfileSaveNotice({ type: "saving", message: "Saving preferences…" });
     try {
       const updated = await apiRequest("/auth/profile", token, {
         method: "PATCH",
-        body: {
-          city: profileDraft.city.trim() || null,
-          diet: profileDraft.diet,
-          allergens: profileDraft.allergens
-            .split(",")
-            .map((allergen) => allergen.trim())
-            .filter(Boolean),
-          budget,
-          address: profileDraft.address.trim() || null,
-        },
+        body: changes,
       });
       setProfile(updated);
       setProfileDraft(profileDraftFrom(updated));
+      setProfileSaveNotice({ type: "success", message: "Saved." });
       try {
         const savedAddresses = await apiRequest("/auth/addresses", token);
-        setAddresses(Array.isArray(savedAddresses) ? savedAddresses : []);
-        setSettingsOpen(false);
+        if (!Array.isArray(savedAddresses)) {
+          throw new Error("Saved addresses could not be loaded.");
+        }
+        setAddresses(savedAddresses);
       } catch (addressError) {
         setAddressNotice(
           `Preferences were saved, but saved addresses could not refresh: ${friendlyError(addressError)}`,
         );
       }
       void loadContextualSuggestions(token, weatherMode, updated.city);
+      void loadCatalogResults(
+        catalogQuery,
+        catalogFilters,
+        updated,
+        token,
+        catalogCoordinates,
+        { forceBase: true },
+      );
     } catch (requestError) {
-      setNotice(friendlyError(requestError));
+      const message = errorText(requestError);
+      setProfileSaveNotice({
+        type: "error",
+        message: /^Request failed \(\d+\)$/i.test(message)
+          ? "Could not save your preferences. Please try again."
+          : message,
+      });
     } finally {
       setBusy(false);
     }
@@ -572,6 +930,7 @@ function App() {
     if (!token || busy) {
       return;
     }
+    let requestFreshPreview = false;
     setBusy(true);
     setNotice("");
     try {
@@ -582,9 +941,16 @@ function App() {
       );
       setPendingConfirmation(response.pending_confirmation);
     } catch (requestError) {
-      setNotice(friendlyError(requestError));
+      if (errorText(requestError).includes("There is no current preview")) {
+        requestFreshPreview = true;
+      } else {
+        setNotice(friendlyError(requestError));
+      }
     } finally {
       setBusy(false);
+    }
+    if (requestFreshPreview) {
+      sendMessage(null, "review my order");
     }
   }
 
@@ -593,7 +959,7 @@ function App() {
       return;
     }
     if (route.view === "suggestions") {
-      navigate("/");
+      navigateToNewChat();
     }
     sendMessage(null, option.name_untrusted);
   }
@@ -665,7 +1031,7 @@ function App() {
         { method: "POST" },
       );
       setCart(updatedCart);
-      navigate("/");
+      navigateToNewChat();
     } catch (err) {
       setNotice(friendlyError(err));
     }
@@ -676,7 +1042,10 @@ function App() {
       apiRequest("/auth/addresses", token),
       apiRequest("/auth/profile", token),
     ]);
-    setAddresses(Array.isArray(savedAddresses) ? savedAddresses : []);
+    if (!Array.isArray(savedAddresses)) {
+      throw new Error("Saved addresses could not be loaded.");
+    }
+    setAddresses(savedAddresses);
     setProfile(serverProfile);
     setProfileDraft((current) => ({
       ...current,
@@ -750,7 +1119,7 @@ function App() {
     } catch (requestError) {
       setAddressNotice(friendlyError(requestError));
       setBusy(false);
-      return;
+      return false;
     }
 
     const removedAddress = addresses.find((address) => address.id === addressId);
@@ -774,9 +1143,14 @@ function App() {
     } finally {
       setBusy(false);
     }
+    return true;
   }
 
   async function signOut() {
+    if (pendingDeleteTimerRef.current !== null) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+    }
     let revocationFailed = false;
     if (token) {
       try {
@@ -786,6 +1160,7 @@ function App() {
       }
     }
     suggestionRequestRef.current += 1;
+    catalogRequestRef.current += 1;
     setToken(null);
     setAuthMode("login");
     setProfile(EMPTY_PROFILE);
@@ -800,10 +1175,21 @@ function App() {
     setSuggestionContext(null);
     setSuggestionsLoading(false);
     setSuggestionsError("");
+    setCatalogQuery("");
+    setCatalogFilters({ ...EMPTY_CATALOG_FILTERS });
+    setCatalogOptions([]);
+    setCatalogCuisineChoices([]);
+    setCatalogLoading(false);
+    setCatalogError("");
+    setCatalogCoordinates(null);
+    catalogBaseCacheRef.current = { key: "", rows: [] };
     setPendingConfirmation(null);
     setRecentOrder(null);
     setOrderHistory([]);
     setChatHistoryRows([]);
+    setPendingConversationDelete(null);
+    setNewOrderDialogOpen(false);
+    setNewOrderError("");
     setActiveThreadId(null);
     setOrderUpdates([]);
     setActiveGroup(null);
@@ -832,7 +1218,7 @@ function App() {
         onCreateGroup={createGroupOrder}
         onRefreshHostGroup={refreshGroupOrder}
         onSyncGroupCart={syncGroupCart}
-        onBack={() => navigate("/")}
+        onBack={navigateToNewChat}
         city={profile.city}
       />
     );
@@ -897,14 +1283,14 @@ function App() {
       <OrdersPage
         orders={orderHistory}
         busy={busy}
-        onBack={() => navigate("/")}
+        onBack={navigateToNewChat}
         onRefresh={() => void loadOrderHistory(token)}
         onTrack={(order) => {
           setRecentOrder(order);
-          navigate("/");
+          navigateToNewChat();
         }}
         onReorder={(dishName) => {
-          navigate("/");
+          navigateToNewChat();
           sendMessage(null, `I want ${dishName}`);
         }}
       />
@@ -920,7 +1306,7 @@ function App() {
         onCreateGroup={createGroupOrder}
         onRefreshHostGroup={refreshGroupOrder}
         onSyncGroupCart={syncGroupCart}
-        onBack={() => navigate("/")}
+        onBack={navigateToNewChat}
         city={profile.city}
       />
     );
@@ -930,6 +1316,7 @@ function App() {
     const byThread = new Map();
     for (const row of chatHistoryRows) {
       if (!row?.thread_id) continue;
+      if (row.thread_id === pendingConversationDelete?.thread_id) continue;
       if (!byThread.has(row.thread_id)) {
         byThread.set(row.thread_id, { thread_id: row.thread_id, title: "", messages: [] });
       }
@@ -940,31 +1327,90 @@ function App() {
       }
     }
     return [...byThread.values()]
-      .map((item) => ({ ...item, title: item.title || "Chat" }))
+      .map((item) => ({
+        ...item,
+        title: item.title || "Chat",
+        emoji: chatIcons[item.thread_id] ?? DEFAULT_CHAT_ICON,
+      }))
       .reverse();
   })();
 
-  function handleNewChat() {
+  function startNewChat() {
+    const previousThreadId = threadIdRef.current;
+    const carryDraftIcon =
+      activeThreadId === null && messages.length === 0
+        ? chatIcons[previousThreadId]
+        : null;
     const newId = globalThis.crypto?.randomUUID?.() ?? `thread-${Date.now()}`;
     threadIdRef.current = newId;
+    if (carryDraftIcon) {
+      setChatIcons((icons) => {
+        const next = { ...icons, [newId]: carryDraftIcon };
+        delete next[previousThreadId];
+        return next;
+      });
+    }
     setActiveThreadId(null);
     setMessages([]);
+    setMessage("");
     setStreamingText("");
     setToolCalls([]);
     setLastOptions([]);
     setPendingConfirmation(null);
+    setReviewOpen(false);
+    setNewOrderDialogOpen(false);
+    setNewOrderError("");
     setNotice("");
+    setLastRequest(null);
     navigate("/");
     requestAnimationFrame(() => chatInputRef.current?.focus());
   }
 
-  async function handleDeleteConversation(conversation) {
-    const confirmed = window.confirm(
-      `Delete “${conversation.title}” from your chat history?`,
-    );
-    if (!confirmed || !token) {
+  function handleNewChat() {
+    if (Array.isArray(cart?.items) && cart.items.length > 0) {
+      setNewOrderError("");
+      setNewOrderDialogOpen(true);
       return;
     }
+    startNewChat();
+  }
+
+  async function handleStartNewOrder() {
+    if (!token || busy) return;
+    setBusy(true);
+    setNewOrderError("");
+    let updatedCart = cart;
+    try {
+      for (const item of cart.items) {
+        updatedCart = await apiRequest(
+          `/cart/items/${encodeURIComponent(item.dish_id)}`,
+          token,
+          { method: "DELETE" },
+        );
+      }
+      setCart(updatedCart);
+      setPendingConfirmation(null);
+      startNewChat();
+    } catch (requestError) {
+      let refreshError = null;
+      try {
+        const freshCart = await apiRequest("/cart", token);
+        setCart(freshCart);
+      } catch (error) {
+        refreshError = error;
+      }
+      setNewOrderError(
+        refreshError
+          ? `Could not clear the full plate: ${friendlyError(requestError)} Cart refresh also failed: ${friendlyError(refreshError)}`
+          : `Could not clear the full plate: ${friendlyError(requestError)}`,
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteConversationOnServer(conversation) {
+    if (!token) return;
     try {
       await apiRequest(
         `/voice/history?thread_id=${encodeURIComponent(conversation.thread_id)}`,
@@ -974,13 +1420,107 @@ function App() {
       setChatHistoryRows((rows) =>
         rows.filter((row) => row.thread_id !== conversation.thread_id),
       );
+      setChatIcons((icons) => {
+        const remaining = { ...icons };
+        delete remaining[conversation.thread_id];
+        return remaining;
+      });
       if (threadIdRef.current === conversation.thread_id) {
-        handleNewChat();
+        startNewChat();
       }
-      setNotice("");
-      setSidebarOpen(false);
+    } catch (requestError) {
+      setNotice(`Could not delete chat: ${friendlyError(requestError)}`);
+    }
+  }
+
+  function handleDeleteConversation(conversation) {
+    if (!token) return;
+    if (pendingDeleteTimerRef.current !== null) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+      if (pendingConversationDelete) {
+        setPendingConversationDelete(null);
+        void deleteConversationOnServer(pendingConversationDelete);
+      }
+    }
+    setNotice("");
+    setPendingConversationDelete(conversation);
+    pendingDeleteTimerRef.current = window.setTimeout(() => {
+      pendingDeleteTimerRef.current = null;
+      setPendingConversationDelete(null);
+      void deleteConversationOnServer(conversation);
+    }, 5000);
+    closeMobileSidebar();
+  }
+
+  function undoConversationDelete() {
+    if (pendingDeleteTimerRef.current !== null) {
+      window.clearTimeout(pendingDeleteTimerRef.current);
+      pendingDeleteTimerRef.current = null;
+    }
+    setPendingConversationDelete(null);
+    setNotice("Chat deletion cancelled.");
+  }
+
+  function handleChooseChatIcon(threadId, emoji) {
+    setChatIcons((icons) => setThreadChatIcon(icons, threadId, emoji));
+  }
+
+  async function handleShareConversation(conversation) {
+    const shareUrl = new URL("/", window.location.origin);
+    shareUrl.searchParams.set("thread", conversation.thread_id);
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      await navigator.clipboard.writeText(shareUrl.toString());
+      setNotice("Chat link copied. Sign in to this account to reopen the conversation.");
+      closeMobileSidebar();
+    } catch (requestError) {
+      setNotice(`Could not copy the chat link: ${errorText(requestError)}`);
+      closeMobileSidebar();
+    }
+  }
+
+  async function handleUpdateCartItem(item, quantity) {
+    if (!token || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const updated = await apiRequest(
+        `/cart/items/${encodeURIComponent(item.dish_id)}`,
+        token,
+        { method: "PATCH", body: { quantity } },
+      );
+      setCart(updated);
+      setPendingConfirmation(null);
+      setReviewOpen(false);
+      setNotice("Cart updated. Ask Genie to review your order for a fresh preview.");
     } catch (requestError) {
       setNotice(friendlyError(requestError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRemoveCartItem(item) {
+    if (!token || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const updated = await apiRequest(
+        `/cart/items/${encodeURIComponent(item.dish_id)}`,
+        token,
+        { method: "DELETE" },
+      );
+      setCart(updated);
+      setPendingConfirmation(null);
+      setReviewOpen(false);
+      setNotice("Dish removed from your plate.");
+    } catch (requestError) {
+      setNotice(friendlyError(requestError));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -988,18 +1528,54 @@ function App() {
     navigate("/suggestions");
     setLastOptions([]);
     void loadContextualSuggestions(token, weatherMode, profile.city);
+    void loadCatalogResults(
+      catalogQuery,
+      catalogFilters,
+      profile,
+      token,
+      catalogCoordinates,
+      { forceBase: true },
+    );
   }
 
-  function handleSelectThread(conversation) {
-    threadIdRef.current = conversation.thread_id;
-    setActiveThreadId(conversation.thread_id);
+  async function handleSelectThread(conversation) {
+    const selectedThreadId = conversation.thread_id;
+    threadIdRef.current = selectedThreadId;
+    setActiveThreadId(selectedThreadId);
     setMessages(conversation.messages);
     setStreamingText("");
     setToolCalls([]);
     setPendingConfirmation(null);
-    void loadThreadPreview(conversation.thread_id);
+    const threadUrl = new URL("/", window.location.origin);
+    threadUrl.searchParams.set("thread", selectedThreadId);
+    window.history.pushState({}, "", threadUrl);
+    setRoute(readRoute());
+    void loadThreadPreview(selectedThreadId);
     setNotice("");
-    navigate("/");
+    try {
+      const rows = await apiRequest(
+        `/voice/history?thread_id=${encodeURIComponent(selectedThreadId)}`,
+        token,
+      );
+      if (threadIdRef.current !== selectedThreadId) return;
+      if (!Array.isArray(rows)) {
+        throw new Error("The chat history response was not a list.");
+      }
+      const threadRows = rows.filter(
+        (row) => row?.thread_id === selectedThreadId,
+      );
+      setChatHistoryRows((currentRows) => [
+        ...currentRows.filter((row) => row.thread_id !== selectedThreadId),
+        ...threadRows,
+      ]);
+      setMessages(
+        threadRows.map((row) => ({ role: row.role, content: row.content })),
+      );
+    } catch (requestError) {
+      if (threadIdRef.current === selectedThreadId) {
+        setNotice(`Could not load chat: ${friendlyError(requestError)}`);
+      }
+    }
   }
 
   const visibleSuggestions = lastOptions;
@@ -1008,28 +1584,97 @@ function App() {
   const activeToolRunning = toolCalls.some((c) => c.status === "running");
 
   return (
-    <div className="agent-layout">
+    <div className={`agent-layout${sidebarOpen ? "" : " sidebar-collapsed"}`}>
+      {sidebarOpen && (
+        <div
+          className="sidebar-backdrop"
+          aria-hidden="true"
+          onClick={closeMobileSidebar}
+        />
+      )}
       <Sidebar
         activeView={settingsOpen ? "settings" : route.view}
         open={sidebarOpen}
+        collapsed={!sidebarOpen}
         conversations={conversations}
         activeThreadId={activeThreadId}
-        onClose={() => setSidebarOpen(false)}
+        currentThreadId={threadIdRef.current}
+        chatIcons={chatIcons}
+        onClose={closeMobileSidebar}
         onNewChat={handleNewChat}
+        onChooseChatIcon={handleChooseChatIcon}
         onSelectThread={handleSelectThread}
         onNavigate={navigate}
         onShowSuggestions={handleShowSuggestions}
         onDeleteThread={handleDeleteConversation}
+        onShareThread={handleShareConversation}
         onSignOut={signOut}
       />
+      {newOrderDialogOpen && (
+        <div
+          className="sheet-backdrop new-order-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setNewOrderDialogOpen(false);
+            }
+          }}
+        >
+          <section
+            className="new-order-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="new-order-dialog-title"
+            aria-describedby="new-order-dialog-description"
+          >
+            <h2 id="new-order-dialog-title">Your plate has items</h2>
+            <p id="new-order-dialog-description">
+              Keep your current plate while starting a chat, or clear it from your
+              cart to start a new order.
+            </p>
+            {newOrderError && (
+              <p className="error-message" role="alert">{newOrderError}</p>
+            )}
+            <div className="new-order-dialog-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={busy}
+                onClick={startNewChat}
+              >
+                Keep plate &amp; start chat
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy}
+                onClick={handleStartNewOrder}
+              >
+                {busy ? "Clearing plate…" : "Start a new order"}
+              </button>
+              <button
+                type="button"
+                className="btn-link"
+                disabled={busy}
+                onClick={() => setNewOrderDialogOpen(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
       <div className="agent-shell">
       <header className="agent-header">
         <div className="agent-header-left">
           <button
             type="button"
             className="menu-toggle-btn"
+            ref={sidebarTriggerRef}
             aria-label={sidebarOpen ? "Close menu" : "Open menu"}
+            title={sidebarOpen ? "Close menu" : "Open menu"}
             aria-expanded={sidebarOpen}
+            aria-controls="main-sidebar"
             onClick={() => setSidebarOpen((value) => !value)}
           >
             Menu
@@ -1039,13 +1684,22 @@ function App() {
             className="agent-brand"
             onClick={(e) => {
               e.preventDefault();
-              navigate("/");
+              navigateToNewChat();
             }}
           >
             Twiggy
           </a>
           <p className="pref-line">{preferenceSummary(profile)}</p>
         </div>
+        <button
+          type="button"
+          className="btn btn-secondary header-preferences-trigger"
+          aria-haspopup="dialog"
+          aria-expanded={settingsOpen}
+          onClick={openSettings}
+        >
+          Food preferences
+        </button>
       </header>
 
       <main className="agent-main">
@@ -1053,14 +1707,31 @@ function App() {
         <SuggestionsPage
           profile={profile}
           context={suggestionContext}
-          options={contextualSuggestions}
-          loading={suggestionsLoading}
-          error={suggestionsError}
+          options={catalogOptions}
+          loading={catalogLoading}
+          error={catalogError}
+          query={catalogQuery}
+          filters={catalogFilters}
+          cuisineOptions={catalogCuisineChoices}
           busy={busy}
-          onRefresh={() =>
-            void loadContextualSuggestions(token, weatherMode, profile.city)
-          }
-          onEditPreferences={() => setSettingsOpen(true)}
+          onQueryChange={setCatalogQuery}
+          onFilterChange={handleCatalogFilterChange}
+          onClearFilters={handleClearCatalogFilters}
+          onRemoveFilter={handleRemoveCatalogFilter}
+          onSearch={handleCatalogSearch}
+          onRefresh={() => {
+            void loadContextualSuggestions(token, weatherMode, profile.city);
+            void loadCatalogResults(
+              catalogQuery,
+              catalogFilters,
+              profile,
+              token,
+              catalogCoordinates,
+              { forceBase: true },
+            );
+          }}
+          onEditPreferences={openSettings}
+          editPreferencesRef={settingsTriggerRef}
           onSelect={handleFindSuggestion}
           onOpenDetail={(dish) => setSelectedDish(dish)}
         />
@@ -1251,7 +1922,14 @@ function App() {
             pending={busy}
             expanded={plateExpanded}
             onToggle={() => setPlateExpanded((value) => !value)}
-            onReviewOrder={() => setReviewOpen(true)}
+            onReviewOrder={() => {
+              setReviewOpen(true);
+              if (!pendingConfirmation) {
+                sendMessage(null, "review my order");
+              }
+            }}
+            onUpdateQuantity={handleUpdateCartItem}
+            onRemoveItem={handleRemoveCartItem}
           />
         )}
       </main>
@@ -1261,7 +1939,8 @@ function App() {
         profileDraft={profileDraft}
         addresses={addresses}
         addressNotice={addressNotice}
-        onDraftChange={setProfileDraft}
+        saveNotice={profileSaveNotice}
+        onDraftChange={handleProfileDraftChange}
         onSave={saveProfile}
         onAddAddress={addSavedAddress}
         onSetDefaultAddress={setDefaultAddress}
@@ -1272,6 +1951,7 @@ function App() {
           void loadContextualSuggestions(token, nextWeather, profile.city);
         }}
         busy={busy}
+        triggerRef={settingsTriggerRef}
         onClose={() => setSettingsOpen(false)}
       />
 
@@ -1281,6 +1961,7 @@ function App() {
         address={profile.address}
         pendingConfirmation={pendingConfirmation}
         busy={busy}
+        notice={notice}
         onClose={() => setReviewOpen(false)}
         onRefreshPreview={handleRefreshPreview}
         onPlaceOrder={handlePlaceOrder}
@@ -1292,6 +1973,16 @@ function App() {
         onClose={() => setSelectedDish(null)}
         onFind={handleFindSuggestion}
       />
+      {pendingConversationDelete && (
+        <div className="chat-undo-toast" role="status" aria-live="polite">
+          <span>
+            “{pendingConversationDelete.title}” will be deleted in 5 seconds.
+          </span>
+          <button type="button" className="btn-link" onClick={undoConversationDelete}>
+            Undo
+          </button>
+        </div>
+      )}
       </div>
     </div>
   );

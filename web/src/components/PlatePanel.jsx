@@ -8,6 +8,8 @@ export default function PlatePanel({
   expanded,
   onToggle,
   onReviewOrder,
+  onUpdateQuantity,
+  onRemoveItem,
 }) {
   const count = plateCount(cart);
   const items = Array.isArray(cart?.items) ? cart.items : [];
@@ -51,6 +53,35 @@ export default function PlatePanel({
                 <span className="plate-item-meta tabular">
                   Qty {item.quantity} · {money(item.unit_price)}
                 </span>
+                <div className="plate-item-controls" aria-label={`Edit ${itemName(item)}`}>
+                  <button
+                    type="button"
+                    className="plate-item-control"
+                    aria-label={`Decrease ${itemName(item)} quantity`}
+                    disabled={pending || item.quantity <= 1}
+                    onClick={() => onUpdateQuantity(item, item.quantity - 1)}
+                  >
+                    −
+                  </button>
+                  <span className="plate-item-quantity tabular">{item.quantity}</span>
+                  <button
+                    type="button"
+                    className="plate-item-control"
+                    aria-label={`Increase ${itemName(item)} quantity`}
+                    disabled={pending || item.quantity >= 100}
+                    onClick={() => onUpdateQuantity(item, item.quantity + 1)}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="plate-item-remove"
+                    disabled={pending}
+                    onClick={() => onRemoveItem(item)}
+                  >
+                    Remove
+                  </button>
+                </div>
               </div>
               <span className="plate-item-price tabular">{money(item.line_total)}</span>
             </li>

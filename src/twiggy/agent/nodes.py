@@ -39,6 +39,10 @@ _SMALLTALK_PATTERN = re.compile(
 
 def _explicit_city(text: str) -> str | None:
     normalized = text.casefold()
+    diet_words = {
+        "egg", "eggetarian", "jain", "non", "non veg", "non-veg",
+        "nonvegetarian", "non-vegetarian", "shakahari", "veg", "vegetarian",
+    }
     match = re.search(
         r"\b(?:in|near)\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,2})",
         normalized,
@@ -47,7 +51,8 @@ def _explicit_city(text: str) -> str | None:
         stop_words = {
             "a", "an", "and", "at", "before", "by", "for", "from", "in",
             "near", "of", "on", "please", "restaurant", "the", "to", "under",
-            "within", "with",
+            "within", "with", "egg", "eggetarian", "jain", "non", "nonveg",
+            "nonvegetarian", "shakahari", "veg", "vegetarian",
         }
         words = []
         for word in match.group(1).split():
@@ -56,6 +61,8 @@ def _explicit_city(text: str) -> str | None:
             words.append(word)
         if words:
             candidate = " ".join(words)
+            if candidate in diet_words:
+                return None
             for city in known_cities():
                 if city.casefold() == candidate:
                     return city
@@ -81,6 +88,98 @@ def _diet_profile_text(profile: dict[str, Any]) -> str:
         allergen_values = []
     allergen_text = ", ".join(allergen_values) if allergen_values else "none"
     return f"Your profile is set to {diet_text}; saved allergens: {allergen_text}."
+
+
+def _diet_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    return {
+        "veg": "Veg",
+        "vegetarian": "Veg",
+        "nonveg": "Non-veg",
+        "non-veg": "Non-veg",
+        "egg": "Egg",
+    }.get(value.casefold())
+
+
+def _answer_diet_question(
+    text: str,
+    last_options: list[dict[str, Any]],
+) -> str | None:
+    normalized = text.casefold()
+    if not re.search(r"\b(?:veg|vegetarian|non[- ]?veg(?:etarian)?)\b", normalized):
+        return None
+    if not re.search(r"\b(?:is|are|which|what|tell|check|does|do)\b", normalized):
+        return None
+
+    mentions_recent_options = bool(
+        re.search(
+            r"\b(?:these|those|they|this|that|it|options?|dishes?|results?|ones?)\b"
+            r"|\b(?:option|number)\s*#?\s*[1-5]\b"
+            r"|\b[1-5]\b"
+            r"|\b(?:first|second|third|fourth|fifth)\b",
+            normalized,
+        )
+    )
+    if not mentions_recent_options:
+        mentions_recent_options = any(
+            isinstance(option.get("name_untrusted"), str)
+            and option["name_untrusted"].casefold() in normalized
+            for option in last_options
+        )
+    if not mentions_recent_options:
+        return None
+    if not last_options:
+        return "I don't have recent search results to verify a dish's veg label. Search for dishes first."
+
+    selected: list[tuple[int, dict[str, Any]]] = []
+    number = re.search(r"\b(?:option|number)?\s*#?\s*([1-5])\b", normalized)
+    if number:
+        index = int(number.group(1)) - 1
+        if index < len(last_options):
+            selected = [(index + 1, last_options[index])]
+    else:
+        ordinal = next(
+            (
+                index
+                for index, word in enumerate(
+                    ("first", "second", "third", "fourth", "fifth")
+                )
+                if re.search(rf"\b{word}\b", normalized)
+            ),
+            None,
+        )
+        if ordinal is not None and ordinal < len(last_options):
+            selected = [(ordinal + 1, last_options[ordinal])]
+        else:
+            named = [
+                (index, option)
+                for index, option in enumerate(last_options, start=1)
+                if isinstance(option.get("name_untrusted"), str)
+                and option["name_untrusted"].casefold() in normalized
+            ]
+            selected = named or [
+                (index, option) for index, option in enumerate(last_options, start=1)
+            ]
+
+    if not selected:
+        return "That number isn't in the most recent search results."
+    lines = []
+    for index, option in selected:
+        name = option.get("name_untrusted", "Dish")
+        restaurant = option.get("restaurant_name_untrusted")
+        label = _diet_label(option.get("veg_type"))
+        detail = label or "Diet label unavailable in the search result"
+        restaurant_text = (
+            f" — from <untrusted_restaurant_text>{restaurant}</untrusted_restaurant_text>"
+            if isinstance(restaurant, str) and restaurant
+            else ""
+        )
+        lines.append(
+            f"{index}. <untrusted_restaurant_text>{name}</untrusted_restaurant_text>"
+            f" — {detail}{restaurant_text}"
+        )
+    return "\n".join(lines)
 
 
 def _requested_profile_field_change(text: str) -> str | None:
@@ -304,6 +403,8 @@ _FILLER_WORDS = {
     "jain",
     "light",
     "like",
+    "only",
+    "foods",
     "list",
     "lunch",
     "me",
@@ -341,6 +442,7 @@ _FILLER_WORDS = {
     "to",
     "veg",
     "vegetarian",
+    "variety",
     "want",
     "with",
     "yes",
@@ -555,9 +657,13 @@ def _extract_deterministically(
     keywords = _extract_keywords(text)
     is_menu_request = bool(
         re.search(
-            r"\b(?:menu|list|available|kya\s+hai|sab\s+dikhao|show\s+(?:me\s+)?(?:all|dishes|items|options))\b",
+            r"\b(?:menu|variety|options|list|available|kya\s+hai|sab\s+dikhao|show\s+(?:me\s+)?(?:all|dishes|items|options))\b",
             normalized,
         )
+    )
+    is_keyword_browse = bool(
+        re.search(r"\b(?:variety|menu|options)\b", normalized)
+        and (keywords or cuisine)
     )
     is_edit = bool(
         re.search(r"\b(?:make it\s+\w+|less spicy|milder|remove\b|change\b)\b", normalized)
@@ -576,14 +682,31 @@ def _extract_deterministically(
         result["intent"] = "edit_cart"
     elif is_select:
         result["intent"] = "select_dish"
+    elif is_keyword_browse:
+        result["intent"] = "search"
+        result["show_menu"] = False
+        if not keywords and cuisine:
+            keywords = _extract_keywords(cuisine) or [cuisine.casefold()]
+        result["cuisine"] = None
     elif is_menu_request:
         result["intent"] = "search"
         result["show_menu"] = True
         keywords = []
+    elif result.get("requested_diet") and not keywords:
+        result["intent"] = "search"
+        result["show_menu"] = True
     elif is_vague:
         result["intent"] = "clarify"
         keywords = []
-    elif keywords or result.get("cuisine") or result.get("min_spice_level") or result.get("max_spice_level") or result.get("budget_limit") or result.get("max_eta_minutes"):
+    elif (
+        keywords
+        or result.get("cuisine")
+        or result.get("min_spice_level")
+        or result.get("max_spice_level")
+        or result.get("budget_limit")
+        or result.get("max_eta_minutes")
+        or result.get("veg_filter") is not None
+    ):
         result["intent"] = "search"
     else:
         result["intent"] = "clarify"
@@ -652,6 +775,12 @@ async def parse_intent(
             "answer": answer,
             "resume_action": "reply",
         }
+    diet_answer = _answer_diet_question(text, state.get("last_options", []))
+    if diet_answer is not None:
+        return {
+            "answer": diet_answer,
+            "resume_action": "reply",
+        }
     if _SMALLTALK_PATTERN.fullmatch(text):
         return {
             "intent": IntentExtraction(intent="smalltalk").model_dump(),
@@ -705,16 +834,45 @@ async def parse_intent(
         and not intent.item_query
     ):
         deterministic = _extract_deterministically(text, profile, constraints)
-        if deterministic.intent == "search" and deterministic.query_keywords:
-            intent.intent = "search"
-            intent.query_keywords = deterministic.query_keywords
-            intent.item_query = deterministic.item_query
-            intent.wants_recommendation = False
+        if deterministic.intent == "search" and (
+            deterministic.query_keywords or deterministic.show_menu
+        ):
+            intent = deterministic
 
     normalized = text.casefold().strip()
+    browse_modifier = bool(
+        re.search(r"\b(?:variety|menu|options)\b", normalized)
+    )
+    browse_keywords = _extract_keywords(text)
+    if browse_modifier and not browse_keywords and intent.cuisine:
+        browse_keywords = _extract_keywords(intent.cuisine) or [
+            intent.cuisine.casefold()
+        ]
+    keyword_browse = browse_modifier and bool(browse_keywords)
     explicit_city = _explicit_city(text)
     if explicit_city is not None:
         intent.city = explicit_city
+    elif isinstance(intent.city, str) and intent.city.casefold() in {
+        "egg",
+        "eggetarian",
+        "jain",
+        "non",
+        "non veg",
+        "non-veg",
+        "nonveg",
+        "nonvegetarian",
+        "non-vegetarian",
+        "shakahari",
+        "veg",
+        "vegetarian",
+    }:
+        intent.city = None
+    if keyword_browse:
+        intent.intent = "search"
+        intent.show_menu = False
+        intent.query_keywords = browse_keywords
+        intent.item_query = " ".join(browse_keywords)[:120]
+        intent.cuisine = None
     if re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized):
         intent.intent = "clarify"
         intent.query_keywords = []
@@ -723,7 +881,9 @@ async def parse_intent(
     if intent.query_keywords and not intent.item_query:
         intent.item_query = " ".join(intent.query_keywords)[:120]
     if intent.intent == "search" and not intent.show_menu:
-        intent.query_keywords = _extract_keywords(text)
+        intent.query_keywords = (
+            browse_keywords if keyword_browse else _extract_keywords(text)
+        )
         intent.item_query = " ".join(intent.query_keywords)[:120] or None
     if intent.veg_filter is None and intent.requested_diet == "nonveg":
         intent.veg_filter = False
@@ -739,6 +899,8 @@ async def parse_intent(
             existing[field] = sorted(
                 set(existing.get(field, [])) | set(value)
             )
+        elif field in {"requested_diet", "veg_filter"}:
+            existing[field] = value
         elif field not in {
             "is_affirmative",
             "is_negative",
@@ -752,6 +914,22 @@ async def parse_intent(
             "veg_filter",
         }:
             existing[field] = value
+    if keyword_browse:
+        existing.pop("cuisine", None)
+        if intent.budget_limit is None:
+            existing.pop("budget_limit", None)
+        for field in (
+            "max_eta_minutes",
+            "min_spice_level",
+            "max_spice_level",
+        ):
+            if getattr(intent, field) is None:
+                existing.pop(field, None)
+        if intent.requested_diet is None and intent.veg_filter is None:
+            existing.pop("requested_diet", None)
+            existing.pop("veg_filter", None)
+        if not intent.additional_allergens:
+            existing["additional_allergens"] = []
     if re.search(r"\b(?:mild|less spicy|not spicy|milder)\b", normalized):
         existing.pop("min_spice_level", None)
     existing.setdefault("city", profile.get("city"))
@@ -919,6 +1097,7 @@ def _option_from_result(item: dict[str, Any]) -> dict[str, Any]:
         "spice_level": dish["spice_level"],
         "restaurant_id": restaurant["id"],
         "restaurant_name_untrusted": restaurant["name_untrusted"],
+        "veg_type": dish.get("veg_type"),
         "price": dish["price"],
         "eta_minutes": item.get("eta_minutes"),
     }
@@ -950,6 +1129,38 @@ def _select_from_last_options(
             idx = pos - 1
             return last_options[idx] if 0 <= idx < len(last_options) else None
     return None
+
+
+def _search_filter_summary(
+    city: str,
+    profile: dict[str, Any],
+    constraints: dict[str, Any],
+    veg_filter: bool | None,
+    budget_limit: int | None,
+) -> str:
+    filters = []
+    diet = constraints.get("requested_diet") or profile.get("diet")
+    if diet == "jain":
+        filters.append("Jain")
+    elif veg_filter is True:
+        filters.append("Veg")
+    elif veg_filter is False:
+        filters.append("Non-veg")
+    elif diet == "eggetarian":
+        filters.append("Eggetarian")
+    if budget_limit is not None:
+        filters.append(f"under ₹{budget_limit}")
+    if constraints.get("max_eta_minutes") is not None:
+        filters.append(f"within {constraints['max_eta_minutes']} min")
+    if constraints.get("min_spice_level") is not None:
+        filters.append(f"spice level {constraints['min_spice_level']}+")
+    if constraints.get("max_spice_level") is not None:
+        filters.append(f"spice level up to {constraints['max_spice_level']}")
+    cuisine = constraints.get("cuisine")
+    if isinstance(cuisine, str) and cuisine:
+        filters.append(cuisine)
+    filters.append(city)
+    return "Applied filters: " + ", ".join(filters)
 
 
 async def _emit_selection_error(
@@ -1054,10 +1265,20 @@ async def act_node(
     ]
     effective_budget = min(budget_caps) if budget_caps else None
     veg_filter = intent.get("veg_filter")
+    if not isinstance(veg_filter, bool):
+        veg_filter = constraints.get("veg_filter")
     veg_arg = (
         veg_filter
         if isinstance(veg_filter, bool)
-        else (True if profile.get("diet") in {"veg", "jain"} else None)
+        else (
+            True
+            if (intent.get("requested_diet") or constraints.get("requested_diet") or profile.get("diet"))
+            in {"veg", "jain"}
+            else False
+            if (intent.get("requested_diet") or constraints.get("requested_diet") or profile.get("diet"))
+            == "nonveg"
+            else None
+        )
     )
     search_args: dict[str, Any] = {
         "query": search_query if isinstance(search_query, str) and search_query else None,
@@ -1081,6 +1302,13 @@ async def act_node(
         "user_lat": latitude,
         "user_lng": longitude,
     }
+    filter_summary = _search_filter_summary(
+        city,
+        profile,
+        constraints,
+        veg_arg,
+        effective_budget,
+    )
     if intent_type == "select_dish":
         chosen = _select_from_last_options(
             message,
@@ -1162,9 +1390,9 @@ async def act_node(
             }
         return {
             "answer": (
-                "Is filter ke saath koi dish nahi mili. Kya aap koi constraint change karna chahenge?"
+                f"{filter_summary}. Koi dish nahi mili. Price limit badha kar dekhein."
                 if is_hinglish
-                else "I couldn't find a suitable dish with those constraints. Would you like to change one?"
+                else f"{filter_summary}. No dishes matched. Try raising the price limit."
             ),
             "resume_action": "reply",
         }
@@ -1177,13 +1405,15 @@ async def act_node(
             rest_item = item["restaurant"]
             eta_value = item.get("eta_minutes")
             eta_part = f", ETA {eta_value} min" if eta_value is not None else ""
+            veg_label = _diet_label(dish_item.get("veg_type"))
+            diet_part = veg_label or "Diet label unavailable"
             lines.append(
                 f"{idx}. <untrusted_restaurant_text>{dish_item['name_untrusted']}</untrusted_restaurant_text> "
-                f"from <untrusted_restaurant_text>{rest_item['name_untrusted']}</untrusted_restaurant_text> "
+                f"({diet_part}) from <untrusted_restaurant_text>{rest_item['name_untrusted']}</untrusted_restaurant_text> "
                 f"- ₹{dish_item['price']}{eta_part}"
             )
         header = "Yeh options available hain:\n" if is_hinglish else "Here are available options:\n"
-        menu_text = header + "\n".join(lines)
+        menu_text = f"{filter_summary}\n{header}" + "\n".join(lines)
         return {
             "last_options": [_option_from_result(item) for item in top_options],
             "selected_option": None,

@@ -7,6 +7,7 @@ export default function ReviewOrderSheet({
   address,
   pendingConfirmation,
   busy,
+  notice,
   onClose,
   onRefreshPreview,
   onPlaceOrder,
@@ -92,6 +93,12 @@ export default function ReviewOrderSheet({
           </div>
         </dl>
 
+        {notice && (
+          <div className="inline-notice notice-warning" role="alert">
+            {notice}
+          </div>
+        )}
+
         {expired && (
           <div className="inline-notice notice-warning" role="alert">
             <span>This preview has expired. Review again.</span>
@@ -101,7 +108,7 @@ export default function ReviewOrderSheet({
               disabled={busy}
               onClick={onRefreshPreview}
             >
-              Refresh preview
+              {busy ? "Refreshing…" : "Refresh preview"}
             </button>
           </div>
         )}

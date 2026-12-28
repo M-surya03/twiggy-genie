@@ -30,10 +30,13 @@ describe("Twiggy Genie UI utilities & styles", () => {
         name_untrusted: "Hyderabadi Chicken Biryani",
         price: 290,
         spice_level: 4,
+        veg_type: "nonveg",
       },
       restaurant: {
         id: "R009",
         name_untrusted: "Spice Route 9",
+        cuisine: "Hyderabadi",
+        rating: 4.2,
       },
       eta_minutes: 28,
     };
@@ -44,6 +47,9 @@ describe("Twiggy Genie UI utilities & styles", () => {
     assert.equal(normalized.price, 290);
     assert.equal(normalized.eta_minutes, 28);
     assert.equal(normalized.spice_level, 4);
+    assert.equal(normalized.veg_type, "nonveg");
+    assert.equal(normalized.restaurant_cuisine, "Hyderabadi");
+    assert.equal(normalized.restaurant_rating, 4.2);
   });
 
   it("plate count equals the sum of item quantities", () => {
@@ -211,6 +217,137 @@ describe("Twiggy Genie UI utilities & styles", () => {
     assert.match(sharedGroup, /apiRequest\([\s\S]*token/);
     assert.match(sharedGroup, /if \(!token\)/);
     assert.match(sharedGroup, /allerg(?:y|ies) profile/i);
+  });
+
+  it("supports editing cart lines and menu-based conversation actions", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const plate = fs.readFileSync(
+      path.resolve(webRoot, "src/components/PlatePanel.jsx"),
+      "utf8",
+    );
+    const sidebar = fs.readFileSync(
+      path.resolve(webRoot, "src/components/Sidebar.jsx"),
+      "utf8",
+    );
+
+    assert.match(app, /method: "PATCH", body: \{ quantity \}/);
+    assert.match(app, /method: "DELETE",\s*\}\)/);
+    assert.match(plate, /onUpdateQuantity\(item, item\.quantity - 1\)/);
+    assert.match(plate, /onRemoveItem\(item\)/);
+    assert.match(sidebar, /Share link/);
+    assert.match(sidebar, />\s*Delete chat\s*<\/button>/);
+    assert.match(sidebar, /aria-haspopup="menu"/);
+    assert.match(app, /searchParams\.set\("thread", conversation\.thread_id\)/);
+  });
+
+  it("starts a blank chat after sign-in unless a shared thread was requested", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+
+    assert.match(app, /get\("thread"\)/);
+    assert.match(app, /if \(requestedThread && requestedRows\.length > 0\)/);
+    assert.doesNotMatch(app, /const lastThread = serverChat\[serverChat\.length - 1\]/);
+  });
+
+  it("wires the sidebar trigger, escape handling, focus trap, and responsive state", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const sidebar = fs.readFileSync(
+      path.resolve(webRoot, "src/components/Sidebar.jsx"),
+      "utf8",
+    );
+    const styles = fs.readFileSync(path.resolve(webRoot, "src/styles.css"), "utf8");
+
+    assert.match(app, /aria-controls="main-sidebar"/);
+    assert.match(app, /readUiState\(/);
+    assert.match(app, /persistUiState\(/);
+    assert.match(app, /event\.key\.toLowerCase\(\) === "b"/);
+    assert.match(sidebar, /event\.key === "Escape"/);
+    assert.match(sidebar, /event\.key !== "Tab"/);
+    assert.match(sidebar, /last\.focus\(\)/);
+    assert.match(sidebar, /first\.focus\(\)/);
+    assert.match(styles, /sidebar-collapsed \.sidebar[\s\S]*?width: 64px/);
+    assert.match(styles, /transition: transform 180ms ease-out/);
+    assert.match(styles, /prefers-reduced-motion: reduce/);
+  });
+
+  it("supports per-thread icons, cart-preserving new chats, and undoable deletion", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const sidebar = fs.readFileSync(
+      path.resolve(webRoot, "src/components/Sidebar.jsx"),
+      "utf8",
+    );
+    const icons = fs.readFileSync(
+      path.resolve(webRoot, "src/components/chatIcons.js"),
+      "utf8",
+    );
+
+    assert.match(icons, /CHAT_ICON_OPTIONS = \[[\s\S]*?\]/);
+    assert.match(sidebar, /onChooseChatIcon\?\.\(currentThreadId, emoji\)/);
+    assert.match(sidebar, /conv\.emoji/);
+    assert.match(app, /function startNewChat\(\)/);
+    assert.match(app, /function handleNewChat\(\)/);
+    assert.match(app, /cart\.items\.length > 0/);
+    assert.match(app, /Keep plate &amp; start chat/);
+    assert.match(app, /Start a new order/);
+    assert.match(app, /\/voice\/history\?thread_id=\$\{encodeURIComponent\(selectedThreadId\)\}/);
+    assert.match(app, /}, 5000\)/);
+    assert.match(app, /function undoConversationDelete\(\)/);
+  });
+
+  it("uses server catalog filters and offers removal for every active filter when empty", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const filterBar = fs.readFileSync(
+      path.resolve(webRoot, "src/components/CatalogFilterBar.jsx"),
+      "utf8",
+    );
+    const suggestionsPage = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SuggestionsPage.jsx"),
+      "utf8",
+    );
+    const filterUtils = fs.readFileSync(
+      path.resolve(webRoot, "src/components/catalogFilters.js"),
+      "utf8",
+    );
+
+    assert.match(app, /\/catalog\/search\?\$\{params\.toString\(\)\}/);
+    assert.match(app, /navigator\.geolocation\.getCurrentPosition/);
+    assert.match(app, /setCatalogOptions\([\s\S]*resultRows\.map\(normalizeSuggestion\)/);
+    assert.match(filterBar, /Veg/);
+    assert.match(filterBar, /Non-veg/);
+    assert.match(filterBar, /Under ₹/);
+    assert.match(filterBar, /Rating 4\+/);
+    assert.match(filterBar, /Within 30 min/);
+    assert.match(filterBar, /cuisineOptions\.map/);
+    assert.match(suggestionsPage, /Nothing matches these filters\. Remove one to see more\./);
+    assert.match(suggestionsPage, /activeFilters\.map/);
+    assert.match(filterUtils, /params\.set\("max_spice_level"/);
+  });
+
+  it("saves only valid changed preferences and confirms removal of a default address", () => {
+    const app = fs.readFileSync(path.resolve(webRoot, "src/App.jsx"), "utf8");
+    const drawer = fs.readFileSync(
+      path.resolve(webRoot, "src/components/SettingsDrawer.jsx"),
+      "utf8",
+    );
+    const styles = fs.readFileSync(path.resolve(webRoot, "src/styles.css"), "utf8");
+    const preferences = fs.readFileSync(
+      path.resolve(webRoot, "src/components/profilePreferences.js"),
+      "utf8",
+    );
+
+    assert.match(app, /buildProfileChanges\(\s*profile,\s*profileDraft/);
+    assert.match(app, /method: "PATCH",\s*body: changes/);
+    assert.match(app, /setProfileSaveNotice\(\{ type: "success", message: "Saved\."/);
+    assert.match(app, /preferenceSummary\(profile\)/);
+    assert.match(app, /await refreshAddressData\(\)/);
+    assert.match(drawer, /event\.key === "Escape"/);
+    assert.match(drawer, /focusIsOutside/);
+    assert.match(drawer, /triggerRef\.current\.focus\(\)/);
+    assert.match(drawer, /event\.target === event\.currentTarget/);
+    assert.match(drawer, /savedAddress\.is_default/);
+    assert.match(drawer, /role="alertdialog"/);
+    assert.match(drawer, /DATASET_ALLERGENS\.map/);
+    assert.match(preferences, /SUPPORTED_DIETS/);
+    assert.match(styles, /\.settings-drawer[\s\S]*?width: 100%/);
   });
 
   it("produces view-state snapshots at 375px, 768px, and 1280px including sidebar states", () => {

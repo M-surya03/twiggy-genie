@@ -65,6 +65,11 @@ export function normalizeSuggestion(record) {
     name_untrusted: dishName,
     restaurant_id: restId,
     restaurant_name_untrusted: restName,
+    restaurant_cuisine:
+      restaurant.cuisine ?? record.restaurant_cuisine ?? record.cuisine ?? "",
+    restaurant_rating: Number(
+      restaurant.rating ?? record.restaurant_rating ?? record.rating ?? 0,
+    ),
     price: Number(dish.price ?? record.price ?? 0),
     spice_level: Number.isInteger(dish.spice_level ?? record.spice_level)
       ? Number(dish.spice_level ?? record.spice_level)

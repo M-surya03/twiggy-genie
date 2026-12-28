@@ -15,6 +15,7 @@ from starlette.routing import Mount
 
 from twiggy.agent.llm import IntentExtraction
 from twiggy.agent import llm as llm_module
+from twiggy.agent import nodes as agent_nodes
 import twiggy.mcp_server as mcp_module
 from twiggy.agent.graph import create_agent_graph
 from twiggy.auth import create_access_token, hash_password
@@ -27,6 +28,36 @@ def test_intent_model_normalizes_null_allergen_lists() -> None:
     intent = IntentExtraction.model_validate({"additional_allergens": None})
 
     assert intent.additional_allergens == []
+
+
+def test_diet_words_are_filters_not_cities_and_diet_only_searches() -> None:
+    profile = {"diet": "veg", "allergens": [], "city": "Bengaluru"}
+
+    for request in ("veg", "non veg", "non-veg", "jain"):
+        extracted = agent_nodes._extract_deterministically(request, profile, {})
+        assert extracted.intent == "search"
+        assert extracted.city == "Bengaluru"
+        assert extracted.show_menu is True
+    assert agent_nodes._explicit_city("find non-veg food") is None
+
+
+def test_diet_answers_use_the_latest_result_field_only() -> None:
+    latest = [
+        {
+            "dish_id": "D1",
+            "name_untrusted": "Grill Chicken",
+            "restaurant_name_untrusted": "Grill Hub",
+            "veg_type": "nonveg",
+        }
+    ]
+
+    answer = agent_nodes._answer_diet_question("Is option 1 veg?", latest)
+    assert "Non-veg" in answer
+    assert "Grill Hub" in answer
+    assert agent_nodes._answer_diet_question(
+        "Is option 1 veg?",
+        [{**latest[0], "veg_type": None}],
+    ).find("unavailable") >= 0
 
 
 def test_groq_intent_request_uses_supported_strict_json_schema() -> None:
@@ -1013,6 +1044,7 @@ def test_agent_food_search_returns_numbered_options_without_adding(
     assert search_calls[0]["arguments"]["query"] == "idly"
     assert result["last_options"][0]["dish_id"] == "D9603"
     assert "\n1." in result["answer"]
+    assert "(Non-veg) from" in result["answer"]
     assert not any(
         event.get("type") == "tool_call"
         and event.get("name") in {"add_to_cart", "preview_order"}
@@ -1021,6 +1053,61 @@ def test_agent_food_search_returns_numbered_options_without_adding(
     assert db_session.scalar(
         select(Cart).where(Cart.user_id == user.id, Cart.status == "open")
     ) is None
+
+
+def test_agent_carries_diet_and_budget_filters_to_new_city_search(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _, events = asyncio.run(
+        _run_agent_turns(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            ["non-veg grill chicken under 350", "grill chicken in Bengaluru"],
+        )
+    )
+    searches = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        and event.get("status") == "running"
+    ]
+
+    assert len(searches) == 2
+    assert searches[1]["arguments"]["city"] == "Bengaluru"
+    assert searches[1]["arguments"]["veg"] is False
+    assert searches[1]["arguments"]["max_price"] == 350
+
+
+def test_keyword_menu_browse_does_not_carry_old_search_filters(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    _, events = asyncio.run(
+        _run_agent_turns(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            ["non-veg grill chicken under 350", "biryani options"],
+        )
+    )
+    searches = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        and event.get("status") == "running"
+    ]
+
+    assert len(searches) == 2
+    assert searches[1]["arguments"]["query"] == "biryani"
+    assert searches[1]["arguments"]["max_price"] is None
 
 
 def test_groq_400_logs_body_and_safe_fallback_only_searches(

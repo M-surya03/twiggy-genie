@@ -1,4 +1,9 @@
 import { formatEta, money } from "./utils.js";
+import CatalogFilterBar from "./CatalogFilterBar.jsx";
+import {
+  activeCatalogFilters,
+  EMPTY_CATALOG_FILTERS,
+} from "./catalogFilters.js";
 
 const DIET_LABELS = {
   veg: "Vegetarian",
@@ -64,6 +69,10 @@ function DishCard({
           {dish.veg_type && (
             <li>{DISH_TYPE_LABELS[dish.veg_type] ?? dish.veg_type}</li>
           )}
+          {dish.restaurant_cuisine && <li>{dish.restaurant_cuisine}</li>}
+          {dish.restaurant_rating > 0 && (
+            <li>Rating {dish.restaurant_rating.toFixed(1)}</li>
+          )}
           {city && <li>{city}</li>}
           {diet && <li>Fits your {diet} profile</li>}
           {profileAllergens.length > 0 && (
@@ -95,9 +104,18 @@ export default function SuggestionsPage({
   options,
   loading,
   error,
+  query = "",
+  filters = EMPTY_CATALOG_FILTERS,
+  cuisineOptions = [],
   busy,
+  onQueryChange,
+  onFilterChange,
+  onClearFilters,
+  onRemoveFilter,
+  onSearch,
   onRefresh,
   onEditPreferences,
+  editPreferencesRef,
   onSelect,
   onOpenDetail,
 }) {
@@ -107,6 +125,7 @@ export default function SuggestionsPage({
   const budget = Number(profile.budget);
   const budgetLabel =
     Number.isFinite(budget) && budget > 0 ? `Up to ${money(budget)}` : "No limit set";
+  const activeFilters = activeCatalogFilters(filters, query);
 
   return (
     <section className="chat-column suggestions-page" aria-labelledby="suggestions-title">
@@ -122,6 +141,7 @@ export default function SuggestionsPage({
           <button
             type="button"
             className="btn btn-secondary"
+            ref={editPreferencesRef}
             onClick={onEditPreferences}
           >
             Edit preferences
@@ -149,6 +169,17 @@ export default function SuggestionsPage({
 
       {context?.reason && <p className="suggestion-context-reason">{context.reason}</p>}
 
+      <CatalogFilterBar
+        query={query}
+        filters={filters}
+        cuisineOptions={cuisineOptions}
+        onQueryChange={onQueryChange}
+        onSearch={onSearch}
+        onFilterChange={onFilterChange}
+        onClearAll={onClearFilters}
+        onRemoveFilter={onRemoveFilter}
+      />
+
       {loading ? (
         <div className="suggestion-page-skeletons" aria-label="Loading dish suggestions">
           {[1, 2, 3].map((item) => (
@@ -165,15 +196,35 @@ export default function SuggestionsPage({
         </div>
       ) : options.length === 0 ? (
         <div className="suggestion-page-empty">
-          <h2>No matching dishes yet</h2>
-          <p>Try updating your food preferences to see more suggestions.</p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={onEditPreferences}
-          >
-            Edit food preferences
-          </button>
+          {activeFilters.length > 0 ? (
+            <>
+              <h2>Nothing matches these filters. Remove one to see more.</h2>
+              <div className="catalog-empty-filter-actions">
+                {activeFilters.map((filter) => (
+                  <button
+                    type="button"
+                    className="catalog-active-filter"
+                    key={filter.key}
+                    onClick={() => onRemoveFilter(filter.key)}
+                  >
+                    Remove {filter.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <h2>No matching dishes yet</h2>
+              <p>Try a different search or update your food preferences.</p>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={onEditPreferences}
+              >
+                Edit food preferences
+              </button>
+            </>
+          )}
         </div>
       ) : (
         <div className="suggestion-page-list" aria-label="Suggested dishes">
