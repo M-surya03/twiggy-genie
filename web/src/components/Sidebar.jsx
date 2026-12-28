@@ -1,58 +1,56 @@
 import { useEffect, useRef, useState } from "react";
 import {
+  Beef,
+  CakeSlice,
+  ClipboardList,
+  Coffee,
+  CookingPot,
+  CupSoda,
+  Fish,
+  IceCreamBowl,
+  LogOut,
+  MessageSquarePlus,
+  MoreHorizontal,
+  Pizza,
+  Salad,
+  Sandwich,
+  Search,
+  Soup,
+  Sparkles,
+  Utensils,
+  Users,
+  X,
+} from "lucide-react";
+import {
   CHAT_ICON_OPTIONS,
   DEFAULT_CHAT_ICON,
 } from "./chatIcons.js";
 
 const BOTTOM_NAV_ITEMS = [
-  { id: "suggestions", label: "Suggestions", icon: "sparkles", ariaLabel: "Suggestions" },
-  { id: "orders", label: "Orders", icon: "orders", ariaLabel: "Orders" },
-  { id: "group", label: "Group", icon: "group", ariaLabel: "Group" },
-  { id: "signout", label: "Sign out", icon: null, ariaLabel: "Sign out" },
+  { id: "suggestions", label: "Suggestions", Icon: Sparkles, ariaLabel: "Suggestions" },
+  { id: "orders", label: "Orders", Icon: ClipboardList, ariaLabel: "Orders" },
+  { id: "group", label: "Group", Icon: Users, ariaLabel: "Group" },
+  { id: "signout", label: "Sign out", Icon: LogOut, ariaLabel: "Sign out" },
 ];
 
-function SidebarIcon({ name }) {
-  const paths = {
-    chat: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-5.5A7.5 7.5 0 1 1 20 11.5Z" /><path d="M8 11h.01M12 11h.01M16 11h.01" /></>,
-    sparkles: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z" /><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z" /></>,
-    orders: <><path d="M6 3.5h12v17l-2.5-1.7L13 20.5l-3-1.7-4 1.7v-17Z" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
-    group: <><circle cx="9" cy="8" r="3" /><path d="M3.5 20v-1.5A5.5 5.5 0 0 1 9 13h.5a5.5 5.5 0 0 1 5.5 5.5V20H3.5Z" /><path d="M16 5.5a3 3 0 0 1 0 5.8M18 14a5 5 0 0 1 2.5 4.5V20" /></>,
-  };
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
-  );
-}
+const CHAT_ICON_COMPONENTS = {
+  utensils: Utensils,
+  soup: Soup,
+  pizza: Pizza,
+  sandwich: Sandwich,
+  salad: Salad,
+  beef: Beef,
+  fish: Fish,
+  "cooking-pot": CookingPot,
+  coffee: Coffee,
+  cake: CakeSlice,
+  "ice-cream": IceCreamBowl,
+  "cup-soda": CupSoda,
+};
 
-function SignOutIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M15 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h9" />
-      <path d="M10 12h10" />
-      <path d="m16 8 4 4-4 4" />
-    </svg>
-  );
+function ChatIcon({ name, size = 18 }) {
+  const Icon = CHAT_ICON_COMPONENTS[name] ?? Utensils;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 export default function Sidebar({
@@ -75,7 +73,7 @@ export default function Sidebar({
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [openMenuThreadId, setOpenMenuThreadId] = useState(null);
-  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const sidebarRef = useRef(null);
   const closeButtonRef = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -167,7 +165,8 @@ export default function Sidebar({
           onClick={onClose}
           aria-label="Close menu"
         >
-          Close
+          <X size={18} strokeWidth={1.8} aria-hidden="true" />
+          <span>Close</span>
         </button>
       </div>
 
@@ -179,16 +178,16 @@ export default function Sidebar({
               type="button"
               className="sidebar-new-chat-icon"
               aria-label="Choose icon for this chat"
-              aria-expanded={emojiPickerOpen}
+              aria-expanded={iconPickerOpen}
               aria-haspopup="true"
               title="Choose chat icon"
-              onClick={() => setEmojiPickerOpen((current) => !current)}
+              onClick={() => setIconPickerOpen((current) => !current)}
             >
-              {chatIcons?.[currentThreadId] ?? DEFAULT_CHAT_ICON}
+              <ChatIcon name={chatIcons?.[currentThreadId] ?? DEFAULT_CHAT_ICON} size={20} />
             </button>
-            {emojiPickerOpen && (
+            {iconPickerOpen && (
               <div
-                className="sidebar-emoji-picker"
+                className="sidebar-icon-picker"
                 role="group"
                 aria-label="Choose a food-themed chat icon"
               >
@@ -200,10 +199,10 @@ export default function Sidebar({
                     aria-pressed={chatIcons?.[currentThreadId] === emoji}
                     onClick={() => {
                       onChooseChatIcon?.(currentThreadId, emoji);
-                      setEmojiPickerOpen(false);
+                      setIconPickerOpen(false);
                     }}
                   >
-                    {emoji}
+                    <ChatIcon name={emoji} size={18} />
                   </button>
                 ))}
               </div>
@@ -220,7 +219,7 @@ export default function Sidebar({
               onClose();
             }}
           >
-            <span className="sidebar-icon"><SidebarIcon name="chat" /></span>
+            <span className="sidebar-icon"><MessageSquarePlus size={18} strokeWidth={1.8} aria-hidden="true" /></span>
             <span className="sidebar-label">New chat</span>
           </button>
         </div>
@@ -237,6 +236,7 @@ export default function Sidebar({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
           />
+          <Search size={16} strokeWidth={1.8} aria-hidden="true" />
         </div>
       </div>
 
@@ -263,8 +263,8 @@ export default function Sidebar({
                       onClose();
                     }}
                   >
-                    <span className="sidebar-history-emoji" aria-hidden="true">
-                      {conv.emoji ?? DEFAULT_CHAT_ICON}
+                    <span className="sidebar-history-icon" aria-hidden="true">
+                      <ChatIcon name={conv.icon ?? chatIcons?.[conv.thread_id] ?? DEFAULT_CHAT_ICON} />
                     </span>
                     <span className="sidebar-label">{conv.title}</span>
                   </button>
@@ -282,17 +282,7 @@ export default function Sidebar({
                         )
                       }
                     >
-                      <svg
-                        width="18"
-                        height="18"
-                        viewBox="0 0 24 24"
-                        fill="currentColor"
-                        aria-hidden="true"
-                      >
-                        <circle cx="5" cy="12" r="1.7" />
-                        <circle cx="12" cy="12" r="1.7" />
-                        <circle cx="19" cy="12" r="1.7" />
-                      </svg>
+                      <MoreHorizontal size={18} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                     {openMenuThreadId === conv.thread_id && (
                       <div className="sidebar-history-menu" role="menu">
@@ -343,7 +333,7 @@ export default function Sidebar({
                 onClick={() => handleBottomSelect(item.id)}
               >
                 <span className="sidebar-icon" aria-hidden="true">
-                  {item.id === "signout" ? <SignOutIcon /> : <SidebarIcon name={item.icon} />}
+                  <item.Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                 </span>
                 <span className="sidebar-label">{item.label}</span>
               </button>

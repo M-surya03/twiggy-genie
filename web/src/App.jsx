@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import {
+  Menu,
+  Mic,
+  Send,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react";
 
 import { apiRequest, streamGetRequest, streamRequest } from "./lib/api.ts";
 import DishDetailSheet from "./components/DishDetailSheet.jsx";
 import CatalogFilterBar from "./components/CatalogFilterBar.jsx";
+import FoodCategoryGrid from "./components/FoodCategoryGrid.jsx";
 import OrdersPage from "./components/OrdersPage.jsx";
 import PlatePanel from "./components/PlatePanel.jsx";
 import ReviewOrderSheet from "./components/ReviewOrderSheet.jsx";
@@ -77,26 +85,13 @@ function errorText(error) {
 }
 
 function ComposerIcon({ name }) {
-  const paths = {
-    microphone: <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6" /></>,
-    stop: <rect x="6" y="6" width="12" height="12" rx="2" />,
-    send: <><path d="m22 2-7 20-4-9-9-4 20-7Z" /><path d="M22 2 11 13" /></>,
+  const icons = {
+    microphone: Mic,
+    stop: Square,
+    send: Send,
   };
-  return (
-    <svg
-      width="20"
-      height="20"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      {paths[name]}
-    </svg>
-  );
+  const Icon = icons[name] ?? Send;
+  return <Icon size={20} strokeWidth={1.8} aria-hidden="true" />;
 }
 
 function readRoute() {
@@ -588,6 +583,13 @@ function App() {
       catalogCoordinates,
       { forceBase: true },
     );
+  }
+
+  function handleSelectCuisine(cuisine) {
+    const nextFilters = { ...EMPTY_CATALOG_FILTERS, cuisine };
+    setCatalogQuery("");
+    setCatalogFilters(nextFilters);
+    void loadCatalogResults("", nextFilters, profile, token, catalogCoordinates);
   }
 
   function handleClearCatalogFilters() {
@@ -1330,7 +1332,7 @@ function App() {
       .map((item) => ({
         ...item,
         title: item.title || "Chat",
-        emoji: chatIcons[item.thread_id] ?? DEFAULT_CHAT_ICON,
+        icon: chatIcons[item.thread_id] ?? DEFAULT_CHAT_ICON,
       }))
       .reverse();
   })();
@@ -1677,7 +1679,7 @@ function App() {
             aria-controls="main-sidebar"
             onClick={() => setSidebarOpen((value) => !value)}
           >
-            Menu
+            <Menu size={18} strokeWidth={1.8} aria-hidden="true" />
           </button>
           <a
             href="/"
@@ -1687,6 +1689,7 @@ function App() {
               navigateToNewChat();
             }}
           >
+            <img src="/assets/twiggy-mark.svg" width="32" height="32" alt="" />
             Twiggy
           </a>
           <p className="pref-line">{preferenceSummary(profile)}</p>
@@ -1698,6 +1701,7 @@ function App() {
           aria-expanded={settingsOpen}
           onClick={openSettings}
         >
+          <SlidersHorizontal size={18} strokeWidth={1.8} aria-hidden="true" />
           Food preferences
         </button>
       </header>
@@ -1719,6 +1723,7 @@ function App() {
           onClearFilters={handleClearCatalogFilters}
           onRemoveFilter={handleRemoveCatalogFilter}
           onSearch={handleCatalogSearch}
+          onSelectCuisine={handleSelectCuisine}
           onRefresh={() => {
             void loadContextualSuggestions(token, weatherMode, profile.city);
             void loadCatalogResults(

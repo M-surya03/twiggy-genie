@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import {
   DATASET_ALLERGENS,
   SUPPORTED_DIETS,
@@ -126,7 +127,7 @@ export default function SettingsDrawer({
             aria-label="Close food preferences"
             title="Close"
           >
-            ×
+            <X size={18} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </header>
 

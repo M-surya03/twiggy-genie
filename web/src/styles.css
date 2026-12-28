@@ -406,7 +406,7 @@ h3 {
   flex: 0 0 44px;
 }
 
-.sidebar-emoji-picker {
+.sidebar-icon-picker {
   position: absolute;
   top: 48px;
   left: 0;
@@ -422,7 +422,7 @@ h3 {
   box-shadow: 0 8px 24px rgb(30 27 24 / 12%);
 }
 
-.sidebar-emoji-picker button {
+.sidebar-icon-picker button {
   display: grid;
   min-width: 40px;
   min-height: 40px;
@@ -430,22 +430,31 @@ h3 {
   border: 0;
   border-radius: 7px;
   background: transparent;
-  font-size: 1.25rem;
 }
 
-.sidebar-emoji-picker button:hover,
-.sidebar-emoji-picker button[aria-pressed="true"] {
+.sidebar-icon-picker button:hover,
+.sidebar-icon-picker button[aria-pressed="true"] {
   background: var(--page);
 }
 
 .sidebar-search {
+  position: relative;
   padding: 0 16px;
+}
+
+.sidebar-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 26px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
 }
 
 .sidebar-search input {
   width: 100%;
   min-height: 40px;
-  padding: 6px 10px;
+  padding: 6px 10px 6px 34px;
   border: 1px solid var(--hairline);
   border-radius: 8px;
   background: var(--page);
@@ -598,10 +607,13 @@ h3 {
   white-space: nowrap;
 }
 
-.sidebar-history-emoji {
+.sidebar-history-icon {
+  display: grid;
   flex: 0 0 26px;
+  height: 26px;
+  place-items: center;
   margin-right: 6px;
-  font-size: 1.125rem;
+  color: var(--muted);
 }
 
 .sidebar-list {
@@ -1004,7 +1016,7 @@ h3 {
 .suggestion-eyebrow {
   margin: 0 0 8px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 700;
   letter-spacing: 0.08em;
 }

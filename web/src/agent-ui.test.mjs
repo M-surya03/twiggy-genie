@@ -282,7 +282,7 @@ describe("Twiggy Genie UI utilities & styles", () => {
 
     assert.match(icons, /CHAT_ICON_OPTIONS = \[[\s\S]*?\]/);
     assert.match(sidebar, /onChooseChatIcon\?\.\(currentThreadId, emoji\)/);
-    assert.match(sidebar, /conv\.emoji/);
+    assert.match(sidebar, /conv\.icon/);
     assert.match(app, /function startNewChat\(\)/);
     assert.match(app, /function handleNewChat\(\)/);
     assert.match(app, /cart\.items\.length > 0/);

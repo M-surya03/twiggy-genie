@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { activeCatalogFilters } from "./catalogFilters.js";
 
 const PRICE_FILTERS = [200, 300, 500];
@@ -152,7 +153,7 @@ export default function CatalogFilterBar({
               onClick={() => onRemoveFilter(filter.key)}
               aria-label={`Remove ${filter.label} filter`}
             >
-              {filter.label} <span aria-hidden="true">×</span>
+              {filter.label} <X size={14} strokeWidth={1.8} aria-hidden="true" />
             </button>
           ))}
         </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import { canPlaceOrder, formatEta, isPreviewExpired, itemName, money } from "./utils.js";
 
 export default function ReviewOrderSheet({
@@ -49,7 +50,7 @@ export default function ReviewOrderSheet({
             onClick={onClose}
             aria-label="Close order review"
           >
-            Close
+            <X size={18} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </header>
 

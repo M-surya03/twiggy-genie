@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { money } from "./utils.js";
 
 export default function DishDetailSheet({ dish, onClose, onFind, busy }) {
@@ -21,7 +22,7 @@ export default function DishDetailSheet({ dish, onClose, onFind, busy }) {
             onClick={onClose}
             aria-label="Close dish details"
           >
-            Close
+            <X size={18} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </header>
 

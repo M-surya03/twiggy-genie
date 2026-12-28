@@ -1,19 +1,33 @@
 export const CHAT_ICONS_STORAGE_KEY = "twiggy-chat-icons";
-export const DEFAULT_CHAT_ICON = "🍽️";
+export const DEFAULT_CHAT_ICON = "utensils";
 export const CHAT_ICON_OPTIONS = [
-  "🍜",
-  "🍕",
-  "🍔",
-  "🥗",
-  "🍛",
-  "🍣",
-  "🍱",
-  "🌮",
-  "🥟",
-  "🍰",
-  "🍩",
-  "🍦",
+  "utensils",
+  "soup",
+  "pizza",
+  "sandwich",
+  "salad",
+  "beef",
+  "fish",
+  "cooking-pot",
+  "coffee",
+  "cake",
+  "ice-cream",
+  "cup-soda",
 ];
+export const CHAT_ICON_LABELS = {
+  utensils: "Dining",
+  soup: "Soup",
+  pizza: "Pizza",
+  sandwich: "Sandwich",
+  salad: "Salad",
+  beef: "Grill",
+  fish: "Seafood",
+  "cooking-pot": "Cooking pot",
+  coffee: "Coffee",
+  cake: "Dessert",
+  "ice-cream": "Ice cream",
+  "cup-soda": "Drink",
+};
 
 export function readChatIconMap(storage) {
   try {
@@ -51,9 +65,9 @@ export function persistChatIconMap(storage, iconMap) {
   }
 }
 
-export function setThreadChatIcon(iconMap, threadId, emoji) {
-  if (!threadId || !CHAT_ICON_OPTIONS.includes(emoji)) {
+export function setThreadChatIcon(iconMap, threadId, iconId) {
+  if (!threadId || !CHAT_ICON_OPTIONS.includes(iconId)) {
     return iconMap;
   }
-  return { ...iconMap, [threadId]: emoji };
+  return { ...iconMap, [threadId]: iconId };
 }

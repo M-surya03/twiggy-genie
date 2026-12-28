@@ -4,6 +4,7 @@ import {
   activeCatalogFilters,
   EMPTY_CATALOG_FILTERS,
 } from "./catalogFilters.js";
+import FoodCategoryGrid from "./FoodCategoryGrid.jsx";
 
 const DIET_LABELS = {
   veg: "Vegetarian",
@@ -113,6 +114,7 @@ export default function SuggestionsPage({
   onClearFilters,
   onRemoveFilter,
   onSearch,
+  onSelectCuisine,
   onRefresh,
   onEditPreferences,
   editPreferencesRef,
@@ -168,6 +170,11 @@ export default function SuggestionsPage({
       </dl>
 
       {context?.reason && <p className="suggestion-context-reason">{context.reason}</p>}
+
+      <FoodCategoryGrid
+        cuisineOptions={cuisineOptions}
+        onSelectCuisine={onSelectCuisine}
+      />
 
       <CatalogFilterBar
         query={query}
