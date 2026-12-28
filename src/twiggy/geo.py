@@ -28,7 +28,7 @@ def city_coordinates(city: str) -> tuple[float, float]:
         restaurant
         for restaurant in _restaurant_locations()
         if isinstance(restaurant.get("city"), str)
-        and restaurant["city"].casefold() == city.strip().casefold()
+        and restaurant["city"].casefold() == city.strip().casefold() # type: ignore
     ]
     if not matching:
         raise ValueError(f"No restaurant coordinates available for city {city!r}.")
