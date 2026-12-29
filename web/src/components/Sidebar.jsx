@@ -19,7 +19,10 @@ export default function Sidebar({
   recentThreads,
   activeThreadId,
   historyError,
+  conversationNotice,
   onSelectThread,
+  onDeleteConversation,
+  onShareConversation,
   closeRef,
 }) {
   const navigate = useNavigate();
@@ -72,17 +75,23 @@ export default function Sidebar({
         <div className="sidebar__recent">
           <p className="sidebar__heading">Recent</p>
           {historyError && <p className="sidebar__history-error" role="status">{historyError}</p>}
+          {conversationNotice && <p className="sidebar__history-notice" role="status">{conversationNotice}</p>}
           {recentThreads.map((thread) => (
-            <button
-              type="button"
-              className={`recent-thread ${thread.id === activeThreadId ? "is-active" : ""}`}
-              key={thread.id}
-              onClick={() => onSelectThread(thread.id)}
-              title={thread.title}
-            >
-              <span>{thread.title}</span>
-              <small>{new Date(thread.updatedAt).toLocaleDateString()}</small>
-            </button>
+            <div className={`recent-thread-row ${thread.id === activeThreadId ? "is-active" : ""}`} key={thread.id}>
+              <button
+                type="button"
+                className="recent-thread"
+                onClick={() => onSelectThread(thread.id)}
+                title={thread.title}
+              >
+                <span>{thread.title}</span>
+                <small>{new Date(thread.updatedAt).toLocaleDateString()}</small>
+              </button>
+              <div className="recent-thread__actions">
+                <button type="button" onClick={() => onShareConversation(thread.id)} aria-label={`Share ${thread.title}`}>↗</button>
+                <button type="button" onClick={() => onDeleteConversation(thread.id)} aria-label={`Delete ${thread.title}`}>×</button>
+              </div>
+            </div>
           ))}
           {!historyError && recentThreads.length === 0 && <small className="sidebar__history-empty">Your conversations will appear here.</small>}
         </div>

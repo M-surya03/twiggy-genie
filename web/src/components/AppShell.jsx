@@ -37,6 +37,7 @@ export default function AppShell() {
   const [activeThreadId, setActiveThreadId] = useState(null);
   const [recentThreads, setRecentThreads] = useState([]);
   const [historyError, setHistoryError] = useState("");
+  const [conversationNotice, setConversationNotice] = useState("");
   const menuButton = useRef(null);
   const drawerCloseButton = useRef(null);
   const navigate = useNavigate();
@@ -112,6 +113,44 @@ export default function AppShell() {
     navigate("/");
   };
 
+  const deleteConversation = async (threadId) => {
+    const confirmed = window.confirm("Delete this conversation history?");
+    if (!confirmed) return;
+    try {
+      await api(`/voice/history?thread_id=${encodeURIComponent(threadId)}`, { method: "DELETE" });
+      if (threadId === activeThreadId) {
+        const nextThreadId = createThreadId();
+        localStorage.setItem(activeThreadStorageKey, nextThreadId);
+        setActiveThreadId(nextThreadId);
+        navigate("/");
+      }
+      setConversationNotice("Conversation deleted.");
+      await refreshThreads();
+    } catch (error) {
+      setConversationNotice(error.message);
+    }
+  };
+
+  const shareConversation = async (threadId) => {
+    try {
+      const response = await api(`/voice/history/${encodeURIComponent(threadId)}/share`, { method: "POST" });
+      const link = `${window.location.origin}/conversations/shared/${response.share_code}`;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(link);
+      } else {
+        const input = document.createElement("input");
+        input.value = link;
+        document.body.append(input);
+        input.select();
+        document.execCommand("copy");
+        input.remove();
+      }
+      setConversationNotice("Conversation link copied.");
+    } catch (error) {
+      setConversationNotice(error.message);
+    }
+  };
+
   return (
     <div className={`app-shell ${collapsed ? "is-collapsed" : ""}`}>
       <Sidebar
@@ -123,7 +162,10 @@ export default function AppShell() {
         recentThreads={recentThreads}
         activeThreadId={activeThreadId}
         historyError={historyError}
+        conversationNotice={conversationNotice}
         onSelectThread={selectThread}
+        onDeleteConversation={deleteConversation}
+        onShareConversation={shareConversation}
         closeRef={drawerCloseButton}
       />
       <div className="app-shell__body">

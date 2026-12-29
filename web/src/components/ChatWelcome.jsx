@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useOutletContext } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import { useSession } from "../state/session";
 import { api } from "../lib/api";
 import DishRow from "./DishRow";
@@ -14,6 +14,7 @@ const starters = [
 
 export default function ChatWelcome() {
   const session = useSession();
+  const navigate = useNavigate();
   const { activeThreadId, historyError, refreshThreads } = useOutletContext() || {};
   const { cart } = useCart() || {};
   const [draft, setDraft] = useState("");
@@ -270,7 +271,7 @@ export default function ChatWelcome() {
         <div className="context-card">
           <div className="context-card__top">
             <span>For tonight</span>
-            <button type="button" aria-label="More options">•••</button>
+            <span aria-hidden="true">✦</span>
           </div>
           <div className="context-card__plate" aria-hidden="true">
             <span className="context-card__ring" />
@@ -278,7 +279,7 @@ export default function ChatWelcome() {
           </div>
           <h3>Dinner inspiration</h3>
           <p>Based on your saved food and location preferences.</p>
-          <button type="button" className="context-card__action">Explore nearby <span>→</span></button>
+          <button type="button" className="context-card__action" onClick={() => navigate("/explore")}>Explore nearby <span>→</span></button>
         </div>
         )}
         <div className="mini-status">
@@ -315,7 +316,6 @@ export default function ChatWelcome() {
             aria-label="Message Genie"
           />
           <div className="composer__tools">
-            <button type="button" aria-label="Attach">＋</button>
             {voiceSupported && (
               <button
                 type="button"

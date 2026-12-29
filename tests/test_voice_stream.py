@@ -300,6 +300,76 @@ def test_profile_city_and_diet_changes_refresh_saved_search_constraints(
     assert graph.inputs[0]["last_options"] == []
 
 
+def test_profile_budget_and_allergen_changes_refresh_saved_search_constraints(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    graph = FakeAgentGraph(
+        saved_state={
+            "profile": {
+                "city": "Chennai",
+                "diet": "nonveg",
+                "budget": 500,
+                "allergens": [],
+            },
+            "constraints": {
+                "city": "Chennai",
+                "budget_limit": 500,
+                "additional_allergens": ["peanut"],
+            },
+            "last_options": [{"dish_id": "D0001"}],
+        },
+    )
+    monkeypatch.setattr(voice_routes, "agent_graph", graph)
+    token = _login(client, "profile-budget-refresh@example.test")
+    updated = client.patch(
+        "/auth/profile",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"budget": 1000, "allergens": ["dairy"]},
+    )
+    assert updated.status_code == 200
+
+    response = client.post(
+        "/voice/chat/stream",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"message": "Find dinner", "thread_id": "profile-budget-refresh-thread"},
+    )
+
+    assert response.status_code == 200
+    assert graph.inputs[0]["profile"]["budget"] == 1000
+    assert graph.inputs[0]["profile"]["allergens"] == ["dairy"]
+    assert graph.inputs[0]["constraints"] == {}
+    assert graph.inputs[0]["last_options"] == []
+
+
+def test_chat_loads_bounded_persisted_history_into_agent_state(
+    client: TestClient,
+    db_session,
+    monkeypatch,
+) -> None:
+    graph = FakeAgentGraph()
+    monkeypatch.setattr(voice_routes, "agent_graph", graph)
+    token = _login(client, "history-context@example.test")
+    user = db_session.scalar(
+        select(User).where(User.email == "history-context@example.test")
+    )
+    assert user is not None
+    record_conversation_message(db_session, user.id, "history-context-thread", "user", "Show veg dinner")
+    record_conversation_message(db_session, user.id, "history-context-thread", "assistant", "I found some options.")
+
+    response = client.post(
+        "/voice/chat/stream",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"message": "Make it two", "thread_id": "history-context-thread"},
+    )
+
+    assert response.status_code == 200
+    assert graph.inputs[0]["messages"] == [
+        "user: Show veg dinner",
+        "assistant: I found some options.",
+    ]
+
+
 def test_chat_yes_binds_to_the_current_preview_when_id_is_omitted(
     client: TestClient,
     monkeypatch,
@@ -440,3 +510,32 @@ def test_delete_history_removes_only_the_selected_thread(
         headers={"Authorization": f"Bearer {token}"},
     )
     assert [row["thread_id"] for row in history.json()] == ["keep-me"]
+
+
+def test_share_conversation_creates_a_public_read_only_link(
+    client: TestClient,
+    db_session,
+) -> None:
+    token = _login(client, "share-history@example.test")
+    user = db_session.scalar(
+        select(User).where(User.email == "share-history@example.test")
+    )
+    assert user is not None
+    record_conversation_message(db_session, user.id, "share-me", "user", "Show veg dinner")
+    record_conversation_message(db_session, user.id, "share-me", "assistant", "Here are veg options.")
+
+    shared = client.post(
+        "/voice/history/share-me/share",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert shared.status_code == 200
+    share_code = shared.json()["share_code"]
+    assert share_code
+    response = client.get(f"/voice/shared/{share_code}")
+    assert response.status_code == 200
+    assert [message["role"] for message in response.json()] == ["user", "assistant"]
+    assert [message["content"] for message in response.json()] == [
+        "Show veg dinner",
+        "Here are veg options.",
+    ]

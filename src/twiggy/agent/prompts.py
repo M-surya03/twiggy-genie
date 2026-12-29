@@ -93,6 +93,7 @@ Intents:
 
 Mapping rules:
 - query_keywords: food words only, filler removed. Never include full sentences. At most four words. Typos are corrected to the closest food word when obvious.
+- Treat common typing errors "ordet" and "ordr" as "order"; remove them from food keywords.
 - Broad menu requests ("today's menu", "what's on the menu", "tell me about today's options") are browse with an empty query_keywords list.
 - city: copy a city the user names, even if unsupported. Otherwise null. Never infer a city from anything else.
 - veg_filter: "non-veg", "non veg", or "nonveg" → false. "veg" or "vegetarian" → true. Otherwise null. Diet words are never city names.

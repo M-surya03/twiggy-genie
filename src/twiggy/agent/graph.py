@@ -1,3 +1,4 @@
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 
@@ -16,7 +17,7 @@ from twiggy.agent.nodes import (
 )
 
 
-def create_agent_graph():
+def create_agent_graph(checkpointer: BaseCheckpointSaver | None = None):
     builder = StateGraph(AgentState, context_schema=AgentContext)
     builder.add_node("parse_intent", parse_intent)
     builder.add_node("slot_check", slot_check)
@@ -31,7 +32,7 @@ def create_agent_graph():
     builder.add_conditional_edges("confirm", route_after_confirm)
     builder.add_edge("place", "reply")
     builder.add_edge("reply", END)
-    return builder.compile(checkpointer=MemorySaver())
+    return builder.compile(checkpointer=checkpointer or MemorySaver())
 
 
 agent_graph = create_agent_graph()

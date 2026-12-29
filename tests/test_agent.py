@@ -41,6 +41,64 @@ def test_diet_words_are_filters_not_cities_and_diet_only_searches() -> None:
     assert agent_nodes._explicit_city("find non-veg food") is None
 
 
+def test_common_order_typo_is_removed_from_biryani_search() -> None:
+    profile = {"diet": "nonveg", "allergens": [], "city": "Chennai"}
+    extracted = agent_nodes._extract_deterministically(
+        "i want to ordet the biriyani",
+        profile,
+        {},
+    )
+
+    assert extracted.intent == "search"
+    assert extracted.query_keywords == ["biriyani"]
+    assert extracted.city == "Chennai"
+
+
+def test_exact_typo_request_searches_biryani_with_saved_profile(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    db_session.add(
+        Dish(
+            id="D9604",
+            restaurant_id="R960",
+            name="Hyderabadi Chicken Biryani",
+            veg_type="nonveg",
+            jain_friendly=False,
+            spice_level=3,
+            allergens=[],
+            price=228,
+            prep_minutes=18,
+            rating=4.8,
+        )
+    )
+    db_session.commit()
+    result, events = asyncio.run(
+        _run_transcript(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "i want to ordet the biriyani",
+        )
+    )
+
+    searches = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        and event.get("status") == "running"
+    ]
+
+    assert len(searches) == 1
+    assert searches[0]["arguments"]["query"] == "biriyani"
+    assert searches[0]["arguments"]["city"] == "Chennai"
+    assert result["last_options"]
+    assert "Biryani" in result["answer"]
+
+
 def test_diet_answers_use_the_latest_result_field_only() -> None:
     latest = [
         {

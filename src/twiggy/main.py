@@ -23,6 +23,9 @@ from twiggy.routes.order_routes import router as order_router
 from twiggy.routes.voice_routes import router as voice_router
 from twiggy.services.errors import ServiceError
 from twiggy.simulator import run_order_simulator
+from twiggy.agent.graph import create_agent_graph
+from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from twiggy.routes import voice_routes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,7 +47,18 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         if settings.app_env != "test":
             simulator_task = asyncio.create_task(run_order_simulator())
         try:
-            yield
+            if settings.database_url.startswith("postgresql"):
+                conn_string = settings.database_url.replace(
+                    "postgresql+psycopg://",
+                    "postgresql://",
+                    1,
+                )
+                async with AsyncPostgresSaver.from_conn_string(conn_string) as checkpointer:
+                    await checkpointer.setup()
+                    voice_routes.agent_graph = create_agent_graph(checkpointer)
+                    yield
+            else:
+                yield
         finally:
             if simulator_task is not None:
                 simulator_task.cancel()

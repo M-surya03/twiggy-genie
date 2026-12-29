@@ -41,6 +41,7 @@ export default function Preferences() {
       {error && <p role="alert">{error}</p>} {saved && <p role="status">{saved}</p>}
       <form onSubmit={save}>
         <label>Diet<select value={profile.diet || ""} onChange={(event) => setProfile({...profile,diet:event.target.value})}><option value="veg">Veg</option><option value="nonveg">Non-veg</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option></select></label>
+        <label>Allergens (comma-separated)<input value={(profile.allergens || []).join(", ")} onChange={(event) => setProfile({...profile, allergens:event.target.value.split(",").map((value)=>value.trim()).filter(Boolean)})} /></label>
         <label>City<input value={profile.city || ""} onChange={(event) => setProfile({...profile,city:event.target.value})} /></label>
         <label>Budget<input type="number" min="1" step="1" value={profile.budget ?? ""} onChange={(event) => setProfile({...profile,budget:event.target.value ? Number(event.target.value) : null})} /></label>
         <label>Delivery address<input value={profile.address || ""} onChange={(event) => setProfile({...profile,address:event.target.value})} /></label>

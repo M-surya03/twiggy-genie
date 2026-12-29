@@ -1,11 +1,15 @@
 import { useState } from "react";
 import { api } from "../lib/api";
+import { useCart } from "../state/cart";
+import { useSession } from "../state/session";
 
 export default function Plate({ cart }) {
+  const { refreshCart } = useCart() || {};
+  const { user } = useSession();
   const [open, setOpen] = useState(false);
   const [lat, setLat] = useState("");
   const [lng, setLng] = useState("");
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(user?.address || "");
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
   const [highValueConfirmed, setHighValueConfirmed] = useState(false);
@@ -43,12 +47,42 @@ export default function Plate({ cart }) {
     }
   };
 
+  const changeQuantity = async (dishId, quantity) => {
+    if (quantity < 1) return;
+    setError("");
+    try {
+      await api(`/cart/items/${encodeURIComponent(dishId)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ quantity }),
+      });
+      await refreshCart?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
+  const removeItem = async (dishId) => {
+    setError("");
+    try {
+      await api(`/cart/items/${encodeURIComponent(dishId)}`, { method: "DELETE" });
+      await refreshCart?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  };
+
   return (
     <aside className="plate" aria-label="Your order">
       <h2>Your order</h2>
       {items.map((item) => (
         <div className="plate__item" key={item.dish_id}>
           <div><strong>{item.name}</strong><small>Qty {item.quantity}</small></div>
+          <div className="plate__item-actions">
+            <button type="button" aria-label={`Decrease ${item.name}`} onClick={() => changeQuantity(item.dish_id, item.quantity - 1)}>−</button>
+            <span>{item.quantity}</span>
+            <button type="button" aria-label={`Increase ${item.name}`} onClick={() => changeQuantity(item.dish_id, item.quantity + 1)}>+</button>
+            <button type="button" aria-label={`Remove ${item.name}`} onClick={() => removeItem(item.dish_id)}>×</button>
+          </div>
           {item.line_total != null && <span>₹{item.line_total}</span>}
         </div>
       ))}
@@ -69,7 +103,7 @@ export default function Plate({ cart }) {
               <h3 id="review-title">Review order</h3>
               {!preview ? (
                 <form onSubmit={requestPreview} className="plate__coordinates">
-                  <label>Delivery address<input value={address} onChange={(event) => setAddress(event.target.value)} required /></label>
+                  <label>Delivery address<input value={address} readOnly /></label>
                   <label>Latitude<input type="number" step="any" value={lat} onChange={(event) => setLat(event.target.value)} required /></label>
                   <label>Longitude<input type="number" step="any" value={lng} onChange={(event) => setLng(event.target.value)} required /></label>
                   {error && <p role="alert">{error}</p>}

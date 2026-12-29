@@ -60,6 +60,11 @@
   background: var(--color-surface);
   padding: 6px;
   box-shadow: 0 12px 30px rgba(22,26,34,.12);
+  animation: menu-in 140ms ease-out;
+}
+@keyframes menu-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .dropdown__item, .account__menu button {
   width: 100%;
@@ -81,10 +86,16 @@
   gap: 16px;
   border-bottom: 1px solid var(--color-line);
   padding: 14px 0;
+  transition: background 160ms ease, padding 160ms ease;
+}
+.dish-row:hover {
+  background: linear-gradient(90deg, transparent, var(--color-accent-soft), transparent);
+  padding-inline: 10px;
 }
 .dish-row > div { display: grid; }
 .dish-row > div span { color: var(--color-muted); }
 .dish-row button { min-height: 44px; border: 1px solid var(--color-accent); border-radius: var(--radius-sm); background: var(--color-surface); color: var(--color-accent); padding: 0 16px; }
+.dish-row button:hover { background: var(--color-accent); color: var(--color-surface); }
 .veg-mark, .nonveg-mark { width: 10px; height: 10px; display: inline-block; margin-right: 6px; border-radius: 2px; background: var(--color-veg); }
 .nonveg-mark { background: var(--color-nonveg); }
 
@@ -94,6 +105,7 @@
   grid-template-rows: auto 1fr auto;
   background: var(--color-bg);
   padding: 24px clamp(20px, 6vw, 72px);
+  background-image: radial-gradient(circle at 12% 18%, var(--color-accent-soft), transparent 34%), radial-gradient(circle at 88% 82%, #f6e5dc, transparent 30%);
 }
 .auth-page__top {
   display: flex;
@@ -128,7 +140,9 @@
 .auth-page__form { width: 100%; display: grid; gap: 10px; }
 .auth-page__form h1 { font-family: var(--font-serif); font-size: 44px; font-weight: 400; }
 .auth-page__form input { height: 48px; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-surface); padding: 0 12px; }
-.auth-page__form button { height: 48px; border: 0; border-radius: var(--radius-sm); background: var(--color-accent); color: var(--color-surface); }
+.auth-page__form input:focus { border-color: var(--color-accent); box-shadow: 0 0 0 3px var(--color-accent-soft); outline: 0; }
+.auth-page__form button { height: 48px; border: 0; border-radius: var(--radius-sm); background: var(--color-accent); color: var(--color-surface); box-shadow: 0 10px 24px rgba(184,71,42,.22); }
+.auth-page__form .auth-page__switch { height: auto; border: 0; background: transparent; color: var(--color-muted); box-shadow: none; padding: 8px; font-size: var(--text-sm); }
 .auth-page__error { color: var(--color-fail); }
 .auth-page__bottom {
   display: flex;

@@ -408,6 +408,7 @@ _FILLER_WORDS = {
     "like",
     "only",
     "foods",
+    "ordet",
     "list",
     "lunch",
     "me",

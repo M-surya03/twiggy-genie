@@ -22,8 +22,10 @@ from twiggy.guardrails import has_posted_password
 from twiggy.models import User
 from twiggy.services.history import (
     clear_conversation_history,
+    list_shared_conversation,
     list_conversation_history,
     record_conversation_message,
+    share_conversation,
 )
 from twiggy.services.orders import preview_order
 from twiggy.settings import settings
@@ -107,6 +109,7 @@ async def _prepare_chat(
     payload: AgentChatRequest,
     request: Request,
     current_user: User,
+    db: Session,
     event_emitter: EventEmitter | None = None,
 ) -> tuple[dict[str, Any] | Command, dict[str, Any], dict[str, Any]]:
     token = _mcp_token(request)
@@ -175,12 +178,27 @@ async def _prepare_chat(
             }
     else:
         profile = _profile_for(current_user)
-        graph_input = {"profile": profile, "user_message": payload.message}
+        history = list_conversation_history(
+            db,
+            current_user.id,
+            thread_id=payload.thread_id,
+            limit=20,
+        )
+        graph_input = {
+            "profile": profile,
+            "user_message": payload.message,
+            "messages": [
+                f"{entry['role']}: {entry['content']}"
+                for entry in history
+            ],
+        }
         previous_profile = snapshot.values.get("profile") if snapshot.values else None
         if isinstance(previous_profile, dict):
             city_changed = previous_profile.get("city") != profile["city"]
             diet_changed = previous_profile.get("diet") != profile["diet"]
-            if city_changed or diet_changed:
+            budget_changed = previous_profile.get("budget") != profile["budget"]
+            allergens_changed = previous_profile.get("allergens") != profile["allergens"]
+            if city_changed or diet_changed or budget_changed or allergens_changed:
                 constraints = snapshot.values.get("constraints")
                 if isinstance(constraints, dict):
                     refreshed_constraints = dict(constraints)
@@ -189,6 +207,10 @@ async def _prepare_chat(
                     if diet_changed:
                         refreshed_constraints.pop("requested_diet", None)
                         refreshed_constraints.pop("veg_filter", None)
+                    if budget_changed:
+                        refreshed_constraints.pop("budget_limit", None)
+                    if allergens_changed:
+                        refreshed_constraints.pop("additional_allergens", None)
                     graph_input["constraints"] = refreshed_constraints
                 graph_input["last_options"] = []
     return graph_input, config, context
@@ -308,6 +330,30 @@ def read_chat_history(
     return list_conversation_history(db, current_user.id, thread_id=thread_id)
 
 
+@router.post("/history/{thread_id}/share")
+def create_conversation_share(
+    thread_id: str = Path(min_length=1, max_length=64),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    try:
+        share_code = share_conversation(db, current_user.id, thread_id)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found") from error
+    return {"share_code": share_code}
+
+
+@router.get("/shared/{share_code}")
+def read_shared_conversation(
+    share_code: str = Path(min_length=1, max_length=32),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    messages = list_shared_conversation(db, share_code)
+    if not messages:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Shared conversation not found")
+    return messages
+
+
 @router.get("/state/{thread_id}")
 async def read_thread_state(
     thread_id: str = Path(min_length=1, max_length=64),
@@ -394,6 +440,7 @@ async def chat(
     payload: AgentChatRequest,
     request: Request,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     if has_posted_password(payload.message):
         response = _response_payload(
@@ -409,7 +456,7 @@ async def chat(
             response,
         )
         return response
-    graph_input, config, context = await _prepare_chat(payload, request, current_user)
+    graph_input, config, context = await _prepare_chat(payload, request, current_user, db)
     # pyrefly: ignore[no-matching-overload]
     result = await agent_graph.ainvoke(
         graph_input,
@@ -426,6 +473,7 @@ async def chat_stream(
     payload: AgentChatRequest,
     request: Request,
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> StreamingResponse:
     if has_posted_password(payload.message):
         async def reject_password(_: EventEmitter) -> dict[str, Any]:
@@ -450,6 +498,7 @@ async def chat_stream(
             payload,
             request,
             current_user,
+            db,
             event_emitter,
         )
         # pyrefly: ignore[no-matching-overload]

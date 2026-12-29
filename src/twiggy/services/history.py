@@ -1,3 +1,4 @@
+import secrets
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -138,3 +139,50 @@ def clear_conversation_history(
     result = db.execute(statement)
     db.commit()
     return int(result.rowcount or 0)
+
+
+def share_conversation(
+    db: Session,
+    user_id: int,
+    thread_id: str,
+) -> str:
+    rows = db.scalars(
+        select(ConversationMessage)
+        .where(
+            ConversationMessage.user_id == user_id,
+            ConversationMessage.thread_id == thread_id,
+        )
+        .order_by(ConversationMessage.id)
+    ).all()
+    if not rows:
+        raise ValueError("conversation_not_found")
+
+    share_code = next(
+        (row.share_code for row in rows if row.share_code),
+        secrets.token_urlsafe(16),
+    )
+    for row in rows:
+        row.share_code = share_code
+    db.commit()
+    return share_code
+
+
+def list_shared_conversation(
+    db: Session,
+    share_code: str,
+) -> list[dict[str, Any]]:
+    rows = db.scalars(
+        select(ConversationMessage)
+        .where(ConversationMessage.share_code == share_code)
+        .order_by(ConversationMessage.id)
+    ).all()
+    return [
+        {
+            "id": row.id,
+            "role": row.role,
+            "content": row.content,
+            "order_id": row.order_id,
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows
+    ]

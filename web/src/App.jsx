@@ -9,6 +9,7 @@ import Group from "./pages/Group";
 import Preferences from "./pages/Preferences";
 import NotFound from "./pages/NotFound";
 import JoinGroup from "./pages/JoinGroup";
+import SharedConversation from "./pages/SharedConversation";
 
 function Protected() {
   const { token } = useSession();
@@ -32,6 +33,7 @@ export default function App() {
     <Routes>
       <Route path="/sign-in" element={<SignIn />} />
       <Route path="/groups/shared/:shareCode" element={<JoinGroup />} />
+      <Route path="/conversations/shared/:shareCode" element={<SharedConversation />} />
       <Route element={<Protected />}>
         <Route element={<AppShell />}>
         <Route path="/" element={<Placeholder title="Chat" />} />

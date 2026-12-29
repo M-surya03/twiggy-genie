@@ -17,6 +17,7 @@
   background: var(--color-surface);
   border-right: 1px solid var(--color-line);
   transition: width 180ms ease, transform 180ms ease;
+  box-shadow: 8px 0 28px rgba(55, 35, 25, .04);
 }
 .sidebar.is-collapsed { width: 84px; }
 .sidebar__head {
@@ -54,6 +55,7 @@
   background: var(--color-surface);
   font-weight: 700;
   cursor: pointer;
+  box-shadow: 0 8px 18px rgba(184, 71, 42, .08);
 }
 .new-chat:hover { background: var(--color-accent-soft); border-color: var(--color-accent-soft); }
 .sidebar__nav { display: grid; gap: 4px; padding: 0 12px; }
@@ -91,9 +93,28 @@
   cursor: pointer;
 }
 .recent-thread small { color: var(--color-muted); }
+.recent-thread-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+.recent-thread-row:hover, .recent-thread-row.is-active { background: var(--color-accent-soft); }
+.recent-thread-row .recent-thread { min-width: 0; }
+.recent-thread__actions { display: flex; padding-right: 4px; }
+.recent-thread__actions button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.recent-thread__actions button:hover { background: var(--color-surface); color: var(--color-accent); }
 .recent-thread.is-active { border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent); }
 .recent-thread > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar__history-empty, .sidebar__history-error { display: block; padding: 8px; color: var(--color-muted); font-size: var(--text-xs); }
+.sidebar__history-empty, .sidebar__history-error, .sidebar__history-notice { display: block; padding: 8px; color: var(--color-muted); font-size: var(--text-xs); }
 .sidebar__history-error { color: var(--color-fail); }
 .sidebar__footer { margin-top: auto; padding: 12px; }
 .profile-chip {
@@ -152,6 +173,10 @@
   padding: 0 32px;
   border-bottom: 1px solid var(--color-line);
   background: rgba(255,249,244,.96);
+  backdrop-filter: blur(14px);
+  position: sticky;
+  top: 0;
+  z-index: 20;
 }
 .topbar__left, .topbar__actions { display: flex; align-items: center; gap: 10px; }
 .topbar__status { display: flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: var(--text-sm); }
