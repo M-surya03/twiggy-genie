@@ -374,6 +374,7 @@ _FILLER_WORDS = {
     "a",
     "all",
     "an",
+    "about",
     "and",
     "any",
     "are",
@@ -399,6 +400,8 @@ _FILLER_WORDS = {
     "hot",
     "i",
     "id",
+    "is",
+    "know",
     "items",
     "jain",
     "light",
@@ -439,11 +442,15 @@ _FILLER_WORDS = {
     "teekha",
     "that",
     "the",
+    "tell",
+    "today",
+    "tomorrow",
     "to",
     "veg",
     "vegetarian",
     "variety",
     "want",
+    "what",
     "with",
     "yes",
     "no",
@@ -485,6 +492,7 @@ _FILLER_WORDS = {
     "masaledar",
     "me",
     "shakahari",
+    "s",
 }
 
 _HINGLISH_MARKERS = re.compile(
@@ -875,6 +883,11 @@ async def parse_intent(
         intent.query_keywords = browse_keywords
         intent.item_query = " ".join(browse_keywords)[:120]
         intent.cuisine = None
+    elif browse_modifier:
+        intent.intent = "search"
+        intent.show_menu = True
+        intent.query_keywords = []
+        intent.item_query = None
     if re.search(r"\bsomething\s+(?:nice|good|new|different)\b", normalized):
         intent.intent = "clarify"
         intent.query_keywords = []

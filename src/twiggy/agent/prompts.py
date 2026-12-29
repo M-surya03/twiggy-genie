@@ -15,6 +15,7 @@ GENIE_SYSTEM_PROMPT = """You are Genie, Twiggy's food-ordering agent. You help a
 - clarify: ask one short question about the missing detail, such as the city or the dish. Call no tools.
 - browse: call search_restaurants with the session's filters and no keyword. Show the list.
 - search: call search_restaurants with food keywords only. Strip filler words such as "I want", "give", "menu", "please", "chahiye", "dikhao". Show the list.
+- Treat broad requests like "I need to know about today's menu" or "what's on the menu today" as browse requests with no keyword. Use the user's saved profile filters; do not search for words like "today", "menu", or "know".
 - price_query: answer with the lowest price in the last results. If no results are cached, run browse first, then answer.
 - select_dish: add the option the user's number points to in the last results. Say the dish and restaurant before calling add_to_cart. If there are no last results or the number is out of range, say so and ask for a new search.
 - edit_cart: change only what the user asked for. Any cart change invalidates the old preview, so call preview_order again before showing a preview.
@@ -92,6 +93,7 @@ Intents:
 
 Mapping rules:
 - query_keywords: food words only, filler removed. Never include full sentences. At most four words. Typos are corrected to the closest food word when obvious.
+- Broad menu requests ("today's menu", "what's on the menu", "tell me about today's options") are browse with an empty query_keywords list.
 - city: copy a city the user names, even if unsupported. Otherwise null. Never infer a city from anything else.
 - veg_filter: "non-veg", "non veg", or "nonveg" → false. "veg" or "vegetarian" → true. Otherwise null. Diet words are never city names.
 - jain: true only when the user names "jain".

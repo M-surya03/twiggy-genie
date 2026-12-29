@@ -1263,6 +1263,40 @@ def test_agent_nonveg_menu_searches_with_veg_false(
     assert "Confirmation ID" not in result["answer"]
 
 
+def test_generic_today_menu_uses_database_results_and_saved_nonveg_profile(
+    db_session: Session,
+    monkeypatch,
+) -> None:
+    user, token = _setup_nonveg_chennai_catalog(db_session)
+    result, events = asyncio.run(
+        _run_transcript(
+            db_session,
+            monkeypatch,
+            user,
+            token,
+            "I need to know about today's menu",
+        )
+    )
+
+    searches = [
+        event
+        for event in events
+        if event.get("type") == "tool_call"
+        and event.get("name") == "search_restaurants"
+        and event.get("status") == "running"
+    ]
+
+    assert len(searches) == 1
+    assert searches[0]["arguments"]["query"] is None
+    assert searches[0]["arguments"]["city"] == "Chennai"
+    assert searches[0]["arguments"]["veg"] is False
+    assert result["last_options"]
+    assert all(option["veg_type"] in {"egg", "nonveg"} for option in result["last_options"])
+    assert "Grill Chicken" in result["answer"]
+    assert "Paneer Tikka" not in result["answer"]
+    assert "couldn't find" not in result["answer"]
+
+
 def test_agent_veg_profile_reports_nonveg_diet_conflict(
     db_session: Session,
     monkeypatch,
