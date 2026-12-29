@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-export default function Dropdown({ label, value, options, onChange, className = "" }) {
+export default function Dropdown({ label, value, options, onChange, className = "", formatOption = (option) => option }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const root = useRef(null);
@@ -75,7 +75,7 @@ export default function Dropdown({ label, value, options, onChange, className = 
         onKeyDown={onTriggerKeyDown}
       >
         <span className="dropdown__label">{label}</span>
-        <span>{value}</span>
+        <span>{formatOption(value)}</span>
         <span className="dropdown__chevron" aria-hidden="true">
           <svg viewBox="0 0 12 12" focusable="false">
             <path d="M2.25 4.25 6 8l3.75-3.75" />
@@ -98,7 +98,7 @@ export default function Dropdown({ label, value, options, onChange, className = 
                 closeAndFocus();
               }}
             >
-              {option}
+              {formatOption(option)}
             </button>
           ))}
         </div>

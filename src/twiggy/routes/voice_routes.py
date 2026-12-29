@@ -174,10 +174,23 @@ async def _prepare_chat(
                 "user_message": payload.message,
             }
     else:
-        graph_input = {
-            "profile": _profile_for(current_user),
-            "user_message": payload.message,
-        }
+        profile = _profile_for(current_user)
+        graph_input = {"profile": profile, "user_message": payload.message}
+        previous_profile = snapshot.values.get("profile") if snapshot.values else None
+        if isinstance(previous_profile, dict):
+            city_changed = previous_profile.get("city") != profile["city"]
+            diet_changed = previous_profile.get("diet") != profile["diet"]
+            if city_changed or diet_changed:
+                constraints = snapshot.values.get("constraints")
+                if isinstance(constraints, dict):
+                    refreshed_constraints = dict(constraints)
+                    if city_changed:
+                        refreshed_constraints.pop("city", None)
+                    if diet_changed:
+                        refreshed_constraints.pop("requested_diet", None)
+                        refreshed_constraints.pop("veg_filter", None)
+                    graph_input["constraints"] = refreshed_constraints
+                graph_input["last_options"] = []
     return graph_input, config, context
 
 

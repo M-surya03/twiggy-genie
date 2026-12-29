@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { useSession } from "../state/session";
 
 export default function Preferences() {
+  const { updateUser } = useSession();
   const [profile, setProfile] = useState(null);
   const [addresses, setAddresses] = useState([]);
   const [error, setError] = useState("");
@@ -18,13 +20,15 @@ export default function Preferences() {
     setSaved("");
     setError("");
     try {
-      setProfile(await api("/auth/profile", { method: "PATCH", body: JSON.stringify({
+      const updatedProfile = await api("/auth/profile", { method: "PATCH", body: JSON.stringify({
         diet: profile.diet,
         allergens: profile.allergens,
         budget: profile.budget || null,
         address: profile.address || null,
         city: profile.city || null,
-      }) }));
+      }) });
+      setProfile(updatedProfile);
+      updateUser(updatedProfile);
       setSaved("Saved");
     } catch (requestError) { setError(requestError.message); }
   };

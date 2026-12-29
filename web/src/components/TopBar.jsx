@@ -1,19 +1,25 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Dropdown from "./Dropdown";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { useSession } from "../state/session";
 
 const cities = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Pune", "Chennai"];
-const diets = ["Veg", "Non-veg", "Jain", "Eggetarian"];
 
 export default function TopBar({ onMenu, menuRef }) {
-  const [city, setCity] = useState("Bengaluru");
-  const [diet, setDiet] = useState("Veg");
+  const { signOut, user, updateUser } = useSession();
+  const [city, setCity] = useState(user?.city || "Bengaluru");
+  const [diet, setDiet] = useState(user?.diet || "veg");
   const [accountOpen, setAccountOpen] = useState(false);
+  const [preferenceError, setPreferenceError] = useState("");
   const navigate = useNavigate();
-  const { signOut, user } = useSession();
   const email = typeof user?.email === "string" ? user.email : "";
+  const cityValue = cities.find((item) => item.toLowerCase() === city.toLowerCase()) || city;
+  const cityOptions = cityValue && !cities.includes(cityValue)
+    ? [...cities, cityValue]
+    : cities;
+  const dietLabels = { veg: "Veg", nonveg: "Non-veg", jain: "Jain", eggetarian: "Eggetarian" };
+  const dietOptions = Object.keys(dietLabels);
   const localName = email ? email.split("@")[0].replace(/[._-]+/g," ") : "";
   const displayName = localName
     ? localName.split(" ").filter(Boolean).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ")
@@ -29,6 +35,29 @@ export default function TopBar({ onMenu, menuRef }) {
     navigate("/sign-in", { replace: true });
   };
 
+  useEffect(() => {
+    setCity(user?.city || "Bengaluru");
+    setDiet(user?.diet || "veg");
+  }, [user?.city, user?.diet]);
+
+  const savePreference = async (field, value) => {
+    const previousValue = field === "city" ? city : diet;
+    setPreferenceError("");
+    if (field === "city") setCity(value);
+    else setDiet(value);
+    try {
+      const updatedProfile = await api("/auth/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ [field]: value }),
+      });
+      updateUser(updatedProfile);
+    } catch (error) {
+      if (field === "city") setCity(previousValue);
+      else setDiet(previousValue);
+      setPreferenceError(error.message);
+    }
+  };
+
   return (
     <header className="topbar">
       <div className="topbar__left">
@@ -36,8 +65,14 @@ export default function TopBar({ onMenu, menuRef }) {
         <div className="topbar__status"><span /> Online</div>
       </div>
       <div className="topbar__actions">
-        <Dropdown label="Location" value={city} options={cities} onChange={setCity} />
-        <Dropdown label="Diet" value={diet} options={diets} onChange={setDiet} />
+        <Dropdown label="Location" value={cityValue} options={cityOptions} onChange={(value) => savePreference("city", value)} />
+        <Dropdown
+          label="Diet"
+          value={dietLabels[diet] ? diet : "veg"}
+          options={dietOptions}
+          onChange={(value) => savePreference("diet", value)}
+          formatOption={(value) => dietLabels[value] || value}
+        />
         <div className="account">
           <button type="button" className="account__trigger" aria-haspopup="menu" aria-expanded={accountOpen} onClick={() => setAccountOpen((value) => !value)}>
             <span className="account__avatar" title={displayName}>{initials}</span>
@@ -51,6 +86,7 @@ export default function TopBar({ onMenu, menuRef }) {
             </div>
           )}
         </div>
+        {preferenceError && <p className="topbar__preference-error" role="alert">{preferenceError}</p>}
       </div>
     </header>
   );

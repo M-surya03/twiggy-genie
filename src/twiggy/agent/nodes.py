@@ -1269,16 +1269,16 @@ async def act_node(
     veg_filter = intent.get("veg_filter")
     if not isinstance(veg_filter, bool):
         veg_filter = constraints.get("veg_filter")
+    requested_diet = intent.get("requested_diet") or constraints.get("requested_diet")
     veg_arg = (
         veg_filter
         if isinstance(veg_filter, bool)
         else (
             True
-            if (intent.get("requested_diet") or constraints.get("requested_diet"))
-            in {"veg", "jain"}
+            if requested_diet in {"veg", "jain"}
             else False
-            if (intent.get("requested_diet") or constraints.get("requested_diet"))
-            == "nonveg"
+            if requested_diet == "nonveg"
+            or (profile.get("diet") == "nonveg" and not search_query)
             else None
         )
     )

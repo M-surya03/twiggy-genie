@@ -17,6 +17,7 @@ export function SessionProvider({ children }) {
     setToken(null);
     setUser(null);
   };
+  const updateUser = (nextUser) => setUser((currentUser) => ({ ...currentUser, ...nextUser }));
 
   useEffect(() => {
     const unauthorized = () => signOut();
@@ -25,7 +26,7 @@ export function SessionProvider({ children }) {
   }, []);
 
   return (
-    <SessionContext.Provider value={{ token, user, signIn, signOut }}>
+    <SessionContext.Provider value={{ token, user, signIn, signOut, updateUser }}>
       {children}
     </SessionContext.Provider>
   );

@@ -91,6 +91,10 @@
   cursor: pointer;
 }
 .recent-thread small { color: var(--color-muted); }
+.recent-thread.is-active { border-radius: var(--radius-sm); background: var(--color-accent-soft); color: var(--color-accent); }
+.recent-thread > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar__history-empty, .sidebar__history-error { display: block; padding: 8px; color: var(--color-muted); font-size: var(--text-xs); }
+.sidebar__history-error { color: var(--color-fail); }
 .sidebar__footer { margin-top: auto; padding: 12px; }
 .profile-chip {
   width: 100%;

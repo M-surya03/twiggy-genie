@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useOutletContext } from "react-router-dom";
 import { useSession } from "../state/session";
 import { api } from "../lib/api";
 import DishRow from "./DishRow";
@@ -13,9 +14,10 @@ const starters = [
 
 export default function ChatWelcome() {
   const session = useSession();
+  const { activeThreadId, historyError, refreshThreads } = useOutletContext() || {};
   const { cart } = useCart() || {};
   const [draft, setDraft] = useState("");
-  const [sent, setSent] = useState("");
+  const [messages, setMessages] = useState([]);
   const [listening, setListening] = useState(false);
   const [voiceSupported, setVoiceSupported] = useState(false);
   const [now, setNow] = useState(() => new Date());
@@ -25,10 +27,10 @@ export default function ChatWelcome() {
   const [assistantText, setAssistantText] = useState("");
   const [toolEvents, setToolEvents] = useState([]);
   const [streaming, setStreaming] = useState(false);
-  const threadRef = useRef(globalThis.crypto?.randomUUID?.().replaceAll("-", "") || `thread-${Date.now()}`);
   const recognitionRef = useRef(null);
   const voiceBaseRef = useRef("");
   const textareaRef = useRef(null);
+  const stageRef = useRef(null);
 
   const resizeTextarea = (element) => {
     if (!element) return;
@@ -45,6 +47,38 @@ export default function ChatWelcome() {
     const timer = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    if (!activeThreadId) return undefined;
+    let cancelled = false;
+    setMessages([]);
+    setResults([]);
+    setAssistantText("");
+    setToolEvents([]);
+    setSearchState("idle");
+    setSearchError("");
+    api(`/voice/history?thread_id=${encodeURIComponent(activeThreadId)}`)
+      .then((history) => {
+        if (!cancelled) {
+          setMessages(history.map((message) => ({
+            id: message.id,
+            role: message.role,
+            content: message.content,
+          })));
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setSearchError(error.message);
+          setSearchState("error");
+        }
+      });
+    return () => { cancelled = true; };
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    if (stageRef.current) stageRef.current.scrollTop = stageRef.current.scrollHeight;
+  }, [messages, assistantText, streaming]);
 
   useEffect(() => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -87,9 +121,13 @@ export default function ChatWelcome() {
   };
 
   const send = async () => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || streaming || !activeThreadId) return;
     const query = draft.trim();
-    setSent(query);
+    setMessages((entries) => [...entries, {
+      id: `local-${Date.now()}`,
+      role: "user",
+      content: query,
+    }]);
     setDraft("");
     setSearchState("streaming");
     setSearchError("");
@@ -108,7 +146,7 @@ export default function ChatWelcome() {
       const response = await fetch(`${baseUrl}/voice/chat/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.token}` },
-        body: JSON.stringify({ message: query, thread_id: threadRef.current }),
+        body: JSON.stringify({ message: query, thread_id: activeThreadId }),
       });
       await readSse(response, (eventName, payload) => {
         const stripUntrustedTags = (text) => String(text || "").replace(/<\/?untrusted_restaurant_text>/gi, "");
@@ -117,7 +155,13 @@ export default function ChatWelcome() {
         if (payload.type === "cart") setAssistantText((text) => text);
         if (payload.type === "order") setAssistantText((text) => text);
         if (eventName === "done") {
-          setAssistantText(stripUntrustedTags(payload.message));
+          const answer = stripUntrustedTags(payload.message);
+          setAssistantText("");
+          if (answer) setMessages((entries) => [...entries, {
+            id: `local-${Date.now()}-assistant`,
+            role: "assistant",
+            content: answer,
+          }]);
           const options = Array.isArray(payload.last_options) ? payload.last_options : [];
           setResults(options.map((option) => ({
             dish: { id: option.dish_id, name: option.name_untrusted, veg_type: option.veg_type, price: option.price, spice_level: option.spice_level },
@@ -125,14 +169,19 @@ export default function ChatWelcome() {
             eta_minutes: option.eta_minutes,
           })));
           setSearchState("success");
+          window.dispatchEvent(new Event("twiggy:history-updated"));
         }
-        if (eventName === "error") setSearchError(payload.message || "The assistant couldn't complete this request.");
+        if (eventName === "error") {
+          setSearchError(payload.message || "The assistant couldn't complete this request.");
+          window.dispatchEvent(new Event("twiggy:history-updated"));
+        }
       });
     } catch (error) {
       setSearchError(error.message);
       setSearchState("error");
     } finally {
       setStreaming(false);
+      refreshThreads?.();
     }
   };
 
@@ -151,13 +200,17 @@ export default function ChatWelcome() {
 
   return (
     <main className="chat-page">
-      <section className="chat-stage">
+      <section className="chat-stage" ref={stageRef}>
         <div className="chat-stage__heading">
           <p className="chat-stage__datetime">{weekday} · {date} · {time}</p>
           <h1>{greeting}, {displayName}.</h1>
         </div>
+        {historyError && <p className="chat-search-status" role="status">{historyError}</p>}
+        {searchState === "error" && messages.length === 0 && (
+          <p className="chat-search-status" role="alert">{searchError}</p>
+        )}
 
-        {!sent && (
+        {messages.length === 0 && !streaming && (
           <div className="conversation-empty">
             <div className="conversation-empty__mark" aria-hidden="true">T</div>
             <p>Where should we begin?</p>
@@ -169,11 +222,16 @@ export default function ChatWelcome() {
           </div>
         )}
 
-        {sent && (
+        {(messages.length > 0 || streaming) && (
           <div className="conversation-thread" role="log" aria-live="polite">
-            <div className="conversation-message conversation-message--user">
-              <p>{sent}</p>
-            </div>
+            {messages.map((message) => (
+              <div
+                className={`conversation-message conversation-message--${message.role === "user" ? "user" : "assistant"}`}
+                key={message.id}
+              >
+                <p>{message.content}</p>
+              </div>
+            ))}
             {streaming && <p className="chat-search-status">Genie is working…</p>}
             {toolEvents.length > 0 && (
               <div className="chat-tool-live" aria-live="polite">
@@ -219,7 +277,7 @@ export default function ChatWelcome() {
             <span className="context-card__leaf">⌁</span>
           </div>
           <h3>Dinner inspiration</h3>
-          <p>Based on your veg preference and Bengaluru location.</p>
+          <p>Based on your saved food and location preferences.</p>
           <button type="button" className="context-card__action">Explore nearby <span>→</span></button>
         </div>
         )}
@@ -272,7 +330,7 @@ export default function ChatWelcome() {
                 </svg>
               </button>
             )}
-            <button type="submit" disabled={!draft.trim()} aria-label="Send message">↑</button>
+            <button type="submit" disabled={!draft.trim() || streaming || !activeThreadId} aria-label="Send message">↑</button>
           </div>
         </div>
         <p>Genie can make mistakes. Check restaurant details before ordering.</p>

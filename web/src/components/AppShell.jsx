@@ -1,13 +1,76 @@
-import { useEffect, useRef, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Outlet, useNavigate } from "react-router-dom";
 import Sidebar from "./Sidebar";
 import TopBar from "./TopBar";
+import { api } from "../lib/api";
+import { useSession } from "../state/session";
+
+function createThreadId() {
+  return globalThis.crypto?.randomUUID?.().replaceAll("-", "") || `thread-${Date.now()}`;
+}
+
+function groupThreads(messages) {
+  const threads = new Map();
+  for (const message of messages) {
+    const thread = threads.get(message.thread_id) || {
+      id: message.thread_id,
+      title: "",
+      updatedAt: message.created_at,
+    };
+    if (!thread.title && message.role === "user") {
+      thread.title = message.content;
+    }
+    if (new Date(message.created_at) > new Date(thread.updatedAt)) {
+      thread.updatedAt = message.created_at;
+    }
+    threads.set(message.thread_id, thread);
+  }
+  return [...threads.values()]
+    .map((thread) => ({ ...thread, title: thread.title || "Conversation" }))
+    .sort((left, right) => new Date(right.updatedAt) - new Date(left.updatedAt))
+    .slice(0, 8);
+}
 
 export default function AppShell() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("twiggy-sidebar-collapsed") === "true");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [activeThreadId, setActiveThreadId] = useState(null);
+  const [recentThreads, setRecentThreads] = useState([]);
+  const [historyError, setHistoryError] = useState("");
   const menuButton = useRef(null);
   const drawerCloseButton = useRef(null);
+  const navigate = useNavigate();
+  const { token, user } = useSession();
+  const userKey = user?.id || user?.email || "user";
+  const activeThreadStorageKey = `twiggy-active-thread-${userKey}`;
+
+  const refreshThreads = useCallback(async () => {
+    try {
+      const history = await api("/voice/history");
+      setRecentThreads(groupThreads(history));
+      setHistoryError("");
+    } catch (error) {
+      setHistoryError(error.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!token) return undefined;
+    let threadId = localStorage.getItem(activeThreadStorageKey);
+    if (!threadId) {
+      threadId = createThreadId();
+      localStorage.setItem(activeThreadStorageKey, threadId);
+    }
+    setActiveThreadId(threadId);
+    void refreshThreads();
+    return undefined;
+  }, [activeThreadStorageKey, refreshThreads, token]);
+
+  useEffect(() => {
+    const onHistoryUpdated = () => void refreshThreads();
+    window.addEventListener("twiggy:history-updated", onHistoryUpdated);
+    return () => window.removeEventListener("twiggy:history-updated", onHistoryUpdated);
+  }, [refreshThreads]);
 
   useEffect(() => {
     localStorage.setItem("twiggy-sidebar-collapsed", String(collapsed));
@@ -34,6 +97,21 @@ export default function AppShell() {
     requestAnimationFrame(() => menuButton.current?.focus());
   };
 
+  const selectThread = (threadId) => {
+    localStorage.setItem(activeThreadStorageKey, threadId);
+    setActiveThreadId(threadId);
+    setDrawerOpen(false);
+    navigate("/");
+  };
+
+  const startConversation = () => {
+    const threadId = createThreadId();
+    localStorage.setItem(activeThreadStorageKey, threadId);
+    setActiveThreadId(threadId);
+    setDrawerOpen(false);
+    navigate("/");
+  };
+
   return (
     <div className={`app-shell ${collapsed ? "is-collapsed" : ""}`}>
       <Sidebar
@@ -41,11 +119,20 @@ export default function AppShell() {
         drawerOpen={drawerOpen}
         onCollapse={() => setCollapsed((value) => !value)}
         onClose={() => drawerOpen && closeDrawer()}
+        onNewConversation={startConversation}
+        recentThreads={recentThreads}
+        activeThreadId={activeThreadId}
+        historyError={historyError}
+        onSelectThread={selectThread}
         closeRef={drawerCloseButton}
       />
       <div className="app-shell__body">
         <TopBar menuRef={menuButton} onMenu={() => setDrawerOpen(true)} />
-        <Outlet />
+        <Outlet context={{
+          activeThreadId,
+          historyError,
+          refreshThreads,
+        }} />
       </div>
     </div>
   );

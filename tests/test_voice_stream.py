@@ -13,19 +13,22 @@ import twiggy.routes.voice_routes as voice_routes
 
 
 class FakeAgentGraph:
-    def __init__(self, pending_confirmation: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        pending_confirmation: dict[str, Any] | None = None,
+        saved_state: dict[str, Any] | None = None,
+    ) -> None:
         self.pending_confirmation = pending_confirmation
+        self.saved_state = saved_state or {}
         self.inputs: list[Any] = []
         self.configs: list[dict[str, Any]] = []
         self.updates: list[dict[str, Any]] = []
 
     async def aget_state(self, config: dict[str, Any]) -> SimpleNamespace:
         self.configs.append(config)
-        values = (
-            {"pending_confirmation": self.pending_confirmation}
-            if self.pending_confirmation is not None
-            else {}
-        )
+        values = dict(self.saved_state)
+        if self.pending_confirmation is not None:
+            values["pending_confirmation"] = self.pending_confirmation
         return SimpleNamespace(values=values)
 
     async def ainvoke(
@@ -258,6 +261,43 @@ def test_new_dish_message_cancels_pending_preview_before_starting_new_request(
         "confirmation_id": confirmation_id,
     }
     assert graph.inputs[1]["user_message"] == "I want chicken biryani"
+
+
+def test_profile_city_and_diet_changes_refresh_saved_search_constraints(
+    client: TestClient,
+    monkeypatch,
+) -> None:
+    graph = FakeAgentGraph(
+        saved_state={
+            "profile": {"city": "Bengaluru", "diet": "veg"},
+            "constraints": {
+                "city": "Bengaluru",
+                "requested_diet": "veg",
+                "veg_filter": True,
+            },
+            "last_options": [{"dish_id": "D0001"}],
+        },
+    )
+    monkeypatch.setattr(voice_routes, "agent_graph", graph)
+    token = _login(client, "profile-refresh@example.test")
+    updated = client.patch(
+        "/auth/profile",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"city": "Chennai", "diet": "nonveg"},
+    )
+    assert updated.status_code == 200
+
+    response = client.post(
+        "/voice/chat/stream",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"message": "Find dinner", "thread_id": "profile-refresh-thread"},
+    )
+
+    assert response.status_code == 200
+    assert graph.inputs[0]["profile"]["city"] == "Chennai"
+    assert graph.inputs[0]["profile"]["diet"] == "nonveg"
+    assert graph.inputs[0]["constraints"] == {}
+    assert graph.inputs[0]["last_options"] == []
 
 
 def test_chat_yes_binds_to_the_current_preview_when_id_is_omitted(

@@ -1330,7 +1330,9 @@ def test_agent_list_available_searches_without_query(
     ]
     assert len(search_calls) == 1
     assert search_calls[0]["arguments"]["query"] is None
+    assert search_calls[0]["arguments"]["veg"] is False
     assert "Grill Chicken" in result["answer"]
+    assert "Paneer Tikka" not in result["answer"]
     assert "Confirmation ID" not in result["answer"]
 
 

@@ -10,7 +10,18 @@ const nav = [
   { label: "Preferences", to: "/preferences", icon: "≡" },
 ];
 
-export default function Sidebar({ collapsed, drawerOpen, onCollapse, onClose, closeRef }) {
+export default function Sidebar({
+  collapsed,
+  drawerOpen,
+  onCollapse,
+  onClose,
+  onNewConversation,
+  recentThreads,
+  activeThreadId,
+  historyError,
+  onSelectThread,
+  closeRef,
+}) {
   const navigate = useNavigate();
   const { signOut, user } = useSession();
   const email = typeof user?.email === "string" ? user.email : "";
@@ -36,7 +47,7 @@ export default function Sidebar({ collapsed, drawerOpen, onCollapse, onClose, cl
           <button ref={closeRef} type="button" className="icon-button sidebar__close" onClick={onClose} aria-label="Close navigation">×</button>
         </div>
 
-        <button type="button" className="new-chat">
+        <button type="button" className="new-chat" onClick={onNewConversation}>
           <span aria-hidden="true">＋</span>
           <span className="new-chat__label">New conversation</span>
         </button>
@@ -60,10 +71,20 @@ export default function Sidebar({ collapsed, drawerOpen, onCollapse, onClose, cl
 
         <div className="sidebar__recent">
           <p className="sidebar__heading">Recent</p>
-          <button type="button" className="recent-thread">
-            <span>Spicy dinner ideas</span>
-            <small>Today</small>
-          </button>
+          {historyError && <p className="sidebar__history-error" role="status">{historyError}</p>}
+          {recentThreads.map((thread) => (
+            <button
+              type="button"
+              className={`recent-thread ${thread.id === activeThreadId ? "is-active" : ""}`}
+              key={thread.id}
+              onClick={() => onSelectThread(thread.id)}
+              title={thread.title}
+            >
+              <span>{thread.title}</span>
+              <small>{new Date(thread.updatedAt).toLocaleDateString()}</small>
+            </button>
+          ))}
+          {!historyError && recentThreads.length === 0 && <small className="sidebar__history-empty">Your conversations will appear here.</small>}
         </div>
 
         <div className="sidebar__footer">
